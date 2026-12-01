@@ -95,11 +95,11 @@ void Z407Controller::gattc_event_handler(esp_gattc_cb_event_t event,
       // Log every service the real speaker exposes (for dial-emulator parity)
       const auto &u = param->search_res.srvc_id.uuid;
       if (u.len == ESP_UUID_LEN_16) {
-        ESP_LOGI(TAG, "GATT service discovered: 0x%04X start=0x%04X end=0x%04X", u.uuid.uuid16,
-                 param->search_res.start_handle, param->search_res.end_handle);
+        ESP_LOGI(TAG, "GATT service discovered: 0x%04" PRIX16 " start=0x%04X end=0x%04X",
+                 u.uuid.uuid16, param->search_res.start_handle, param->search_res.end_handle);
       } else if (u.len == ESP_UUID_LEN_32) {
-        ESP_LOGI(TAG, "GATT service discovered: 0x%08X start=0x%04X end=0x%04X", u.uuid.uuid32,
-                 param->search_res.start_handle, param->search_res.end_handle);
+        ESP_LOGI(TAG, "GATT service discovered: 0x%08" PRIX32 " start=0x%04X end=0x%04X",
+                 u.uuid.uuid32, param->search_res.start_handle, param->search_res.end_handle);
       } else {
         ESP_LOGI(TAG,
                  "GATT service discovered: 128-bit "
