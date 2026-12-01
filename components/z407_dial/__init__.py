@@ -16,7 +16,7 @@ import esphome.config_validation as cv
 from esphome.components import esp32_ble, esp32_ble_server
 from esphome.components.esp32 import add_src_cmake
 from esphome.const import CONF_ID, CONF_TRIGGER_ID
-from esphome.core import CORE
+from esphome.core import CORE, HexInt
 from esphome import automation
 
 DEPENDENCIES = ["esp32_ble_server"]
@@ -28,6 +28,7 @@ CONF_COMMAND_CHARACTERISTIC = "command_characteristic"
 CONF_RESPONSE_CHARACTERISTIC = "response_characteristic"
 CONF_ALT_COMMAND_CHARACTERISTIC = "alt_command_characteristic"
 CONF_ALT_RESPONSE_CHARACTERISTIC = "alt_response_characteristic"
+CONF_SPOOF_BT_MAC = "spoof_bt_mac"
 
 CONF_ON_VOLUME_UP = "on_volume_up"
 CONF_ON_VOLUME_DOWN = "on_volume_down"
@@ -123,6 +124,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ALT_RESPONSE_CHARACTERISTIC): cv.use_id(
                 esp32_ble_server.BLECharacteristic
             ),
+            # Speaker was D3:81:93:94:8F:0E — use +1 on the last octet so the
+            # real speaker can stay powered without a MAC clash; re-pair dial after flash.
+            cv.Optional(CONF_SPOOF_BT_MAC): cv.mac_address,
             cv.Optional(CONF_ON_VOLUME_UP): _automation_schema(Z407VolumeUpTrigger),
             cv.Optional(CONF_ON_VOLUME_DOWN): _automation_schema(Z407VolumeDownTrigger),
             cv.Optional(CONF_ON_PLAY_PAUSE): _automation_schema(Z407PlayPauseTrigger),
@@ -224,6 +228,12 @@ async def to_code(config):
             "GATTS_AddCharacteristic",
         )
         add_src_cmake(_Z407_HANDLES_CMAKE)
+
+    if CONF_SPOOF_BT_MAC in config:
+        mac = config[CONF_SPOOF_BT_MAC]
+        cg.add_define("USE_Z407_SPOOF_BT_MAC")
+        for i, part in enumerate(mac.parts):
+            cg.add_define(f"Z407_SPOOF_BT_MAC_{i}", HexInt(part))
 
     # Bluedroid traces — CCCD/value writes show up under GATT/SMP
     esp32_ble.register_bt_logger(

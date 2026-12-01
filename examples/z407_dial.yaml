@@ -161,6 +161,9 @@ z407_dial:
   id: dial
   command_characteristic: z407_command
   response_characteristic: z407_response
+  # Real speaker BT addr D3:81:93:94:8F:0E — spoof +1 so speaker can stay off/on
+  # without clashing. After flash: put dial in pairing mode and re-bond to this MAC.
+  spoof_bt_mac: "D3:81:93:94:8F:0F"
   on_volume_up:
     - homeassistant.action:
         action: media_player.volume_up
