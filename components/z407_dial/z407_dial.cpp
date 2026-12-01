@@ -40,24 +40,38 @@ void Z407Dial::setup() {
   }
 
   esp32_ble_server::global_ble_server->on_connect([this](uint16_t conn_id) {
-    ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — waiting for CCCD + handshake",
+    ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — expect: CCCD on response, then WRITE 84 05",
              static_cast<unsigned>(conn_id));
+    this->saw_command_write_ = false;
     this->set_state_(DialState::CONNECTED);
   });
 
   esp32_ble_server::global_ble_server->on_disconnect([this](uint16_t conn_id) {
-    ESP_LOGI(TAG, "Dial DISCONNECTED (conn_id=%u) — advertising will resume",
-             static_cast<unsigned>(conn_id));
+    ESP_LOGI(TAG, "Dial DISCONNECTED (conn_id=%u) saw_command_write=%s — advertising resumes",
+             static_cast<unsigned>(conn_id), YESNO(this->saw_command_write_));
     this->set_state_(DialState::IDLE);
   });
 
-  auto on_write = [this](auto data, uint16_t conn_id) {
+  this->command_char_->on_write([this](auto data, uint16_t conn_id) {
+    this->saw_command_write_ = true;
+    ESP_LOGI(TAG, "<<< RX command char write conn=%u len=%d", static_cast<unsigned>(conn_id),
+             (int) data.size());
     this->handle_command_write_(std::span<const uint8_t>(data.data(), data.size()), conn_id);
-  };
-  this->command_char_->on_write(on_write);
+  });
+  // Log unexpected writes to the notify/response characteristic too
+  this->response_char_->on_write([this](auto data, uint16_t conn_id) {
+    ESP_LOGW(TAG, "<<< RX response char WRITE (unusual) conn=%u len=%d bytes=[%s]",
+             static_cast<unsigned>(conn_id), (int) data.size(),
+             format_hex_(std::span<const uint8_t>(data.data(), data.size())).c_str());
+  });
   if (this->alt_command_char_ != nullptr) {
-    ESP_LOGI(TAG, "Also binding FFC0/FFC1 command characteristic");
-    this->alt_command_char_->on_write(on_write);
+    ESP_LOGI(TAG, "Also binding alt command characteristic");
+    this->alt_command_char_->on_write([this](auto data, uint16_t conn_id) {
+      this->saw_command_write_ = true;
+      ESP_LOGI(TAG, "<<< RX alt-command write conn=%u len=%d", static_cast<unsigned>(conn_id),
+               (int) data.size());
+      this->handle_command_write_(std::span<const uint8_t>(data.data(), data.size()), conn_id);
+    });
   }
 
   this->ensure_advertising_();
@@ -65,11 +79,19 @@ void Z407Dial::setup() {
   this->set_interval("z407_adv_wait", 15000, [this]() {
     if (this->state_ == DialState::IDLE) {
       this->ensure_advertising_();
-      ESP_LOGI(TAG, "Waiting for dial — nRF: nameless + 0xFFC0/0xFDC2 + Logitech mfg 0x01DA");
+      ESP_LOGI(TAG, "Waiting for dial — ADV should show FFC0+FDC2 + Logitech 0x01DA (no name)");
+    }
+  });
+  // While connected but silent, remind what we are waiting for
+  this->set_interval("z407_conn_wait", 3000, [this]() {
+    if (this->state_ == DialState::CONNECTED && !this->saw_command_write_) {
+      ESP_LOGW(TAG, "Connected but no GATT writes yet — dial has not sent 0x8405 / CCCD?");
+    } else if (this->state_ == DialState::HANDSHAKING) {
+      ESP_LOGI(TAG, "Handshaking… (waiting for 0x8400 or finishing notifies)");
     }
   });
 
-  ESP_LOGI(TAG, "Setup complete — GATT is YAML FDC2 service (advertise=true)");
+  ESP_LOGI(TAG, "Setup complete — RX/TX logged at INFO; enable BT GATT VERBOSE for CCCD/ATT");
 }
 
 void Z407Dial::ensure_advertising_() {
@@ -80,7 +102,11 @@ void Z407Dial::ensure_advertising_() {
   // FFC0 is advertising-only (not present in the real GATT table).
   esp32_ble::global_ble->advertising_set_service_data_and_name(std::span<const uint8_t>{}, false);
   esp32_ble::global_ble->advertising_clear_priority_uuid();
-  esp32_ble::global_ble->advertising_add_service_uuid(esp32_ble::ESPBTUUID::from_uint16(0xFFC0));
+  // Only add once — repeated add_service_uuid() would duplicate FFC0 in the ADV packet
+  if (!this->ffc0_uuid_added_) {
+    esp32_ble::global_ble->advertising_add_service_uuid(esp32_ble::ESPBTUUID::from_uint16(0xFFC0));
+    this->ffc0_uuid_added_ = true;
+  }
 
   if (!this->advertising_held_) {
     esp32_ble::global_ble->advertising_start();
@@ -155,11 +181,10 @@ void Z407Dial::notify_response_(std::initializer_list<uint8_t> bytes) {
     ESP_LOGW(TAG, "notify_response_: no response characteristic");
     return;
   }
-  ESP_LOGI(TAG, "NOTIFY response [%s] (%u bytes)",
+  ESP_LOGI(TAG, ">>> TX notify [%s] (%u bytes)",
            format_hex_(std::span<const uint8_t>(bytes.begin(), bytes.size())).c_str(),
            static_cast<unsigned>(bytes.size()));
   // Prefer pointer+length — lvalue vector hits a protected ByteBuffer ctor on newer ESPHome.
-  // Notify on both FDC2 and FFC0 response chars when present (dial may CCCD either).
   if (this->response_char_ != nullptr) {
     this->response_char_->set_value(bytes.begin(), bytes.size());
     this->response_char_->notify();

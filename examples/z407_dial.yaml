@@ -33,13 +33,18 @@ esp32:
     type: esp-idf
 
 logger:
-  level: DEBUG
+  level: VERBOSE
   logs:
-    z407_dial: DEBUG
-    esp32_ble_server: DEBUG
-    esp32_ble_server.characteristic: DEBUG
-    esp32_ble_server.service: DEBUG
-    esp32_ble: DEBUG
+    z407_dial: VERBOSE
+    esp32_ble_server: VERBOSE
+    esp32_ble_server.characteristic: VERBOSE
+    esp32_ble_server.descriptor: VERBOSE
+    esp32_ble_server.service: VERBOSE
+    esp32_ble: VERBOSE
+    # Bluedroid stack (CCCD / ATT writes show up here)
+    bt_gatt: VERBOSE
+    bt_att: VERBOSE
+    bt_smp: VERBOSE
 
 api:
   encryption:

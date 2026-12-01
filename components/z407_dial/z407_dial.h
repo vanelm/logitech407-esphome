@@ -131,6 +131,8 @@ class Z407Dial : public Component {
 
   DialState state_{DialState::IDLE};
   bool advertising_held_{false};
+  bool ffc0_uuid_added_{false};
+  bool saw_command_write_{false};
 
   Z407DialBinarySensor *connected_sensor_{nullptr};
 
