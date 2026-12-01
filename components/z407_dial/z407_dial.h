@@ -131,6 +131,7 @@ class Z407Dial : public Component {
   void dispatch_command_(uint16_t command);
   void set_state_(DialState state);
   void ensure_advertising_();
+  void strip_device_information_service_();
   static std::string format_hex_(std::span<const uint8_t> data);
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
@@ -144,6 +145,7 @@ class Z407Dial : public Component {
   bool saw_command_write_{false};
   bool saw_any_att_{false};
   bool encryption_started_{false};
+  bool dis_stripped_{false};
   uint16_t response_handle_{0};
   uint16_t command_handle_{0};
   uint16_t response_cccd_handle_{0};

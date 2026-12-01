@@ -106,8 +106,8 @@ esp32_ble_server:
           uuid: c2e758b9-0e78-41e0-b0cb-98a593193fc5
           write: true
           write_no_response: true
-    # Minimal DIS (ESPHome ble_server requires one to reach RUNNING). Created
-    # AFTER FDC2 so it does not steal 0x0006-0x000B. Real Z407 has no 0x180A.
+    # Minimal DIS so ble_server can reach RUNNING; z407_dial removes 0x180A
+    # right after start so the dial only sees GAP + FDC2 (like the real speaker).
     - uuid: 0x180A
       advertise: false
       characteristics:

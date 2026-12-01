@@ -121,6 +121,10 @@ void Z407Dial::setup() {
 
   this->ensure_advertising_();
 
+  // Real speaker GATT is only 0x1800 + 0xFDC2. ESPHome needs 0x180A to reach
+  // RUNNING; strip it once the server is up so the dial never sees DIS.
+  this->set_interval("z407_strip_dis", 200, [this]() { this->strip_device_information_service_(); });
+
   this->set_interval("z407_adv_wait", 15000, [this]() {
     if (this->state_ == DialState::IDLE) {
       this->ensure_advertising_();
@@ -131,16 +135,37 @@ void Z407Dial::setup() {
   this->set_interval("z407_conn_wait", 3000, [this]() {
     if (this->state_ == DialState::CONNECTED && !this->saw_command_write_) {
       ESP_LOGW(TAG,
-               "Connected but silent — att=%s enc=%s (need SEC + CCCD + 0x8405). "
+               "Connected but silent — att=%s enc=%s dis_stripped=%s (need CCCD + 0x8405). "
                "handles resp=0x%04X cmd=0x%04X",
                YESNO(this->saw_any_att_), YESNO(this->encryption_started_),
-               this->response_handle_, this->command_handle_);
+               YESNO(this->dis_stripped_), this->response_handle_, this->command_handle_);
     } else if (this->state_ == DialState::HANDSHAKING) {
       ESP_LOGI(TAG, "Handshaking… (waiting for 0x8400 or finishing notifies)");
     }
   });
 
   ESP_LOGI(TAG, "Setup complete — will kick esp_ble_set_encryption on dial connect");
+}
+
+void Z407Dial::strip_device_information_service_() {
+  if (this->dis_stripped_)
+    return;
+  auto *server = esp32_ble_server::global_ble_server;
+  if (server == nullptr || !server->is_running())
+    return;
+
+  auto dis_uuid = esp32_ble::ESPBTUUID::from_uint16(0x180A);
+  if (server->get_service(dis_uuid) == nullptr) {
+    this->dis_stripped_ = true;
+    ESP_LOGI(TAG, "GATT 0x180A already absent (table matches real speaker: 0x1800+0xFDC2)");
+    return;
+  }
+
+  server->remove_service(dis_uuid);
+  this->dis_stripped_ = true;
+  ESP_LOGI(TAG, "Removed GATT 0x180A — dial should only see GAP + FDC2");
+  // Refresh ADV so scanners pick up the post-removal DB
+  this->ensure_advertising_();
 }
 
 void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
@@ -302,6 +327,7 @@ void Z407Dial::dump_config() {
   ESP_LOGCONFIG(TAG, "  Response UUID: %s", RESPONSE_UUID);
   ESP_LOGCONFIG(TAG, "  Handles: response=0x%04X cccd=0x%04X command=0x%04X",
                 this->response_handle_, this->response_cccd_handle_, this->command_handle_);
+  ESP_LOGCONFIG(TAG, "  DIS 0x180A stripped: %s", YESNO(this->dis_stripped_));
   ESP_LOGCONFIG(TAG, "  Advertising hold: %s", YESNO(this->advertising_held_));
 }
 

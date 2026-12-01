@@ -221,6 +221,7 @@ async def to_code(config):
             "gatt_profile_db_init",
             "gap_attr_db_init",
             "GATTS_CreateService",
+            "GATTS_AddCharacteristic",
         )
         add_src_cmake(_Z407_HANDLES_CMAKE)
 
