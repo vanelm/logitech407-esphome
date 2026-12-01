@@ -1,19 +1,36 @@
 // Set ESP_MAC_BT before the controller starts so ADV/connect use a speaker-like
 // address. Must run in ESP_SYSTEM_INIT (not Component::setup — BLE is already up).
+//
+// This TU must export a live symbol: ESPHome builds components into an archive
+// and --gc-sections drops objects with only static ESP_SYSTEM_INIT_FN entries.
+// __init__.py adds -Wl,--undefined=z407_spoof_bt_mac_force_link when spoofing.
 
 #ifdef USE_Z407_SPOOF_BT_MAC
 
 #include "esp_err.h"
+#include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_private/startup_internal.h"
 
-ESP_SYSTEM_INIT_FN(z407_spoof_bt_mac, SECONDARY, BIT(0), 200) {
+static const char *const TAG = "z407_spoof";
+
+// Keep this TU linked (see --undefined in __init__.py).
+void z407_spoof_bt_mac_force_link(void) {}
+
+ESP_SYSTEM_INIT_FN(z407_spoof_bt_mac, SECONDARY, BIT(0), 120) {
   const uint8_t mac[6] = {
       Z407_SPOOF_BT_MAC_0, Z407_SPOOF_BT_MAC_1, Z407_SPOOF_BT_MAC_2,
       Z407_SPOOF_BT_MAC_3, Z407_SPOOF_BT_MAC_4, Z407_SPOOF_BT_MAC_5,
   };
   // Independent of WiFi base MAC — only the Bluetooth public address changes.
-  return esp_iface_mac_addr_set(mac, ESP_MAC_BT);
+  esp_err_t err = esp_iface_mac_addr_set(mac, ESP_MAC_BT);
+  if (err != ESP_OK) {
+    ESP_EARLY_LOGE(TAG, "esp_iface_mac_addr_set(ESP_MAC_BT) failed: %s", esp_err_to_name(err));
+    return err;
+  }
+  ESP_EARLY_LOGI(TAG, "BT public MAC → %02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2],
+                 mac[3], mac[4], mac[5]);
+  return ESP_OK;
 }
 
 #endif  // USE_Z407_SPOOF_BT_MAC

@@ -7,6 +7,10 @@
 #include <cstring>
 #include <string>
 
+#ifdef USE_Z407_SPOOF_BT_MAC
+#include "esp_mac.h"
+#endif
+
 #ifdef USE_ESP32
 
 namespace esphome {
@@ -329,6 +333,15 @@ void Z407Dial::dump_config() {
                 this->response_handle_, this->response_cccd_handle_, this->command_handle_);
   ESP_LOGCONFIG(TAG, "  DIS 0x180A stripped: %s", YESNO(this->dis_stripped_));
   ESP_LOGCONFIG(TAG, "  Advertising hold: %s", YESNO(this->advertising_held_));
+#ifdef USE_Z407_SPOOF_BT_MAC
+  {
+    uint8_t mac[6] = {};
+    if (esp_read_mac(mac, ESP_MAC_BT) == ESP_OK) {
+      ESP_LOGCONFIG(TAG, "  Spoof BT MAC (esp_read_mac): %02X:%02X:%02X:%02X:%02X:%02X", mac[0],
+                    mac[1], mac[2], mac[3], mac[4], mac[5]);
+    }
+  }
+#endif
 }
 
 void Z407Dial::handle_command_write_(std::span<const uint8_t> data, uint16_t conn_id) {

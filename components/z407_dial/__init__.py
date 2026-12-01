@@ -234,6 +234,8 @@ async def to_code(config):
         cg.add_define("USE_Z407_SPOOF_BT_MAC")
         for i, part in enumerate(mac.parts):
             cg.add_define(f"Z407_SPOOF_BT_MAC_{i}", HexInt(part))
+        # Archive + --gc-sections otherwise drop z407_spoof_bt_mac.c (static init only).
+        cg.add_build_flag("-Wl,--undefined=z407_spoof_bt_mac_force_link")
 
     # Bluedroid traces — CCCD/value writes show up under GATT/SMP
     esp32_ble.register_bt_logger(
