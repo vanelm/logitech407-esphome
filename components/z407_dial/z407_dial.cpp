@@ -153,17 +153,17 @@ void Z407Dial::notify_response_(std::initializer_list<uint8_t> bytes) {
     ESP_LOGW(TAG, "notify_response_: no response characteristic");
     return;
   }
-  std::vector<uint8_t> data(bytes);
   ESP_LOGI(TAG, "NOTIFY response [%s] (%u bytes)",
-           format_hex_(std::span<const uint8_t>(data.data(), data.size())).c_str(),
-           static_cast<unsigned>(data.size()));
-  // Notify on both FDC2 and FFC0 response chars when present (dial may CCCD either)
+           format_hex_(std::span<const uint8_t>(bytes.begin(), bytes.size())).c_str(),
+           static_cast<unsigned>(bytes.size()));
+  // Prefer pointer+length — lvalue vector hits a protected ByteBuffer ctor on newer ESPHome.
+  // Notify on both FDC2 and FFC0 response chars when present (dial may CCCD either).
   if (this->response_char_ != nullptr) {
-    this->response_char_->set_value(data);
+    this->response_char_->set_value(bytes.begin(), bytes.size());
     this->response_char_->notify();
   }
   if (this->alt_response_char_ != nullptr) {
-    this->alt_response_char_->set_value(std::move(data));
+    this->alt_response_char_->set_value(bytes.begin(), bytes.size());
     this->alt_response_char_->notify();
   }
 }
