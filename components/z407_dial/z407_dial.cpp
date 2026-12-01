@@ -1,6 +1,6 @@
 #include "z407_dial.h"
 #include "esphome/core/application.h"
-#include "esphome/components/esp32_ble_server/ble_2902.h"
+#include "esphome/components/esp32_ble/ble.h"
 
 #include <cstdio>
 #include <string>
@@ -33,6 +33,11 @@ void Z407Dial::setup() {
     this->mark_failed();
     return;
   }
+  if (this->command_char_ == nullptr || this->response_char_ == nullptr) {
+    ESP_LOGE(TAG, "command_characteristic and response_characteristic are required");
+    this->mark_failed();
+    return;
+  }
 
   esp32_ble_server::global_ble_server->on_connect([this](uint16_t conn_id) {
     ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — waiting for CCCD + handshake",
@@ -46,95 +51,45 @@ void Z407Dial::setup() {
     this->set_state_(DialState::IDLE);
   });
 
-  this->setup_complete_ = true;
-  ESP_LOGI(TAG, "Setup complete — will create FDC2 service when BLE server is running");
+  this->command_char_->on_write([this](auto data, uint16_t conn_id) {
+    this->handle_command_write_(std::span<const uint8_t>(data.data(), data.size()), conn_id);
+  });
+
+  this->ensure_advertising_();
+
+  this->set_interval("z407_adv_wait", 15000, [this]() {
+    if (this->state_ == DialState::IDLE) {
+      this->ensure_advertising_();
+      ESP_LOGI(TAG, "Waiting for dial — expect nRF name 'Z407' / UUID 0xFDC2 (MAC of this ESP)");
+    }
+  });
+
+  ESP_LOGI(TAG, "Setup complete — GATT is YAML FDC2 service (advertise=true)");
 }
 
-void Z407Dial::loop() {
-  if (!this->setup_complete_)
+void Z407Dial::ensure_advertising_() {
+  if (esp32_ble::global_ble == nullptr)
     return;
 
-  if (esp32_ble_server::global_ble_server == nullptr ||
-      !esp32_ble_server::global_ble_server->is_running())
-    return;
+  // Keep FDC2 in the primary advertising packet (same as real speaker)
+  esp32_ble::global_ble->advertising_set_priority_uuid(esp32_ble::ESPBTUUID::from_uint16(0xFDC2));
 
-  if (this->service_ == nullptr) {
-    this->setup_service_();
-    return;
+  if (!this->advertising_held_) {
+    esp32_ble::global_ble->advertising_start();
+    this->advertising_held_ = true;
+    ESP_LOGI(TAG, "BLE advertising hold taken (priority UUID 0xFDC2)");
+  } else {
+    esp32_ble::global_ble->advertising_refresh();
   }
-
-  this->start_service_if_ready_();
 }
 
 void Z407Dial::dump_config() {
   ESP_LOGCONFIG(TAG, "Z407 Dial Emulator:");
   ESP_LOGCONFIG(TAG, "  State: %s", dial_state_to_string(this->state_));
-  ESP_LOGCONFIG(TAG, "  Service UUID: %s", SERVICE_UUID);
+  ESP_LOGCONFIG(TAG, "  Service UUID: 0xFDC2 (YAML esp32_ble_server)");
   ESP_LOGCONFIG(TAG, "  Command UUID: %s", COMMAND_UUID);
   ESP_LOGCONFIG(TAG, "  Response UUID: %s", RESPONSE_UUID);
-  ESP_LOGCONFIG(TAG, "  Service started: %s", YESNO(this->service_started_));
-}
-
-void Z407Dial::setup_service_() {
-  ESP_LOGI(TAG, "Creating Z407 speaker service UUID=%s (advertise=yes, handles=20)",
-           SERVICE_UUID);
-  this->service_ = esp32_ble_server::global_ble_server->create_service(
-      esp32_ble::ESPBTUUID::from_raw(SERVICE_UUID), true, 20);
-  this->setup_characteristics_();
-  esp32_ble_server::global_ble_server->enqueue_start_service(this->service_);
-  ESP_LOGI(TAG, "Service create enqueued — waiting for GATT stack");
-}
-
-void Z407Dial::setup_characteristics_() {
-  using esp32_ble_server::BLECharacteristic;
-  using esp32_ble_server::BLE2902;
-
-  ESP_LOGI(TAG, "Adding response characteristic UUID=%s (READ|NOTIFY + CCCD)",
-           RESPONSE_UUID);
-  this->response_char_ = this->service_->create_characteristic(
-      std::string(RESPONSE_UUID),
-      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
-  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  this->response_char_->add_descriptor(new BLE2902());
-
-  ESP_LOGI(TAG, "Adding command characteristic UUID=%s (WRITE|WRITE_NR)", COMMAND_UUID);
-  this->command_char_ = this->service_->create_characteristic(
-      std::string(COMMAND_UUID),
-      BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
-  this->command_char_->on_write([this](auto data, uint16_t conn_id) {
-    this->handle_command_write_(std::span<const uint8_t>(data.data(), data.size()), conn_id);
-  });
-  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  this->command_char_->add_descriptor(new BLE2902());
-  ESP_LOGI(TAG, "Characteristics registered");
-}
-
-void Z407Dial::start_service_if_ready_() {
-  if (this->service_->is_running()) {
-    if (!this->service_started_) {
-      ESP_LOGI(TAG, "Z407 speaker service RUNNING — advertising FDC2");
-      this->service_started_ = true;
-      // Periodic reminder while Idle so bring-up logs confirm advertising is alive
-      this->set_interval("z407_adv_wait", 15000, [this]() {
-        if (this->state_ == DialState::IDLE) {
-          ESP_LOGI(TAG, "Still advertising FDC2 — wake/rotate dial (speakers must not advertise)");
-        }
-      });
-    }
-    return;
-  }
-
-  if (this->service_->is_failed()) {
-    ESP_LOGE(TAG, "Z407 speaker service FAILED to create");
-    this->mark_failed();
-    return;
-  }
-
-  // Pump start() until characteristics finish creating and the service runs
-  if (this->service_->is_created() || this->service_->is_stopped()) {
-    ESP_LOGD(TAG, "Pumping service->start() (created/stopped)");
-    this->service_->start();
-  }
+  ESP_LOGCONFIG(TAG, "  Advertising hold: %s", YESNO(this->advertising_held_));
 }
 
 void Z407Dial::handle_command_write_(std::span<const uint8_t> data, uint16_t conn_id) {
@@ -154,7 +109,6 @@ void Z407Dial::handle_command_write_(std::span<const uint8_t> data, uint16_t con
     this->set_state_(DialState::HANDSHAKING);
     ESP_LOGI(TAG, "Handshake step 1: got 0x8405 → notify D4 05 01 (+retry 50ms)");
     this->notify_response_({0xD4, 0x05, 0x01});
-    // Retry in case CCCD was not enabled yet when the write arrived
     this->set_timeout("z407_hs1", 50, [this]() {
       ESP_LOGI(TAG, "Handshake step 1 retry notify D4 05 01");
       this->notify_response_({0xD4, 0x05, 0x01});
@@ -203,7 +157,6 @@ void Z407Dial::notify_confirmation_(uint16_t command) {
 }
 
 void Z407Dial::notify_input_status_(uint16_t input_command) {
-  // Dial LED follows status frames: CF04=BT(blue), CF05=AUX(purple), CF06=USB(white)
   uint8_t status_lo = 0;
   const char *label = "?";
   switch (static_cast<Command>(input_command)) {
@@ -223,7 +176,6 @@ void Z407Dial::notify_input_status_(uint16_t input_command) {
       return;
   }
   ESP_LOGI(TAG, "Input status update CF%02X — %s", status_lo, label);
-  // Real speaker sends status after the C1xx confirmation
   this->set_timeout("z407_input_status", 30, [this, status_lo]() {
     this->notify_response_({0xCF, status_lo});
   });
@@ -304,11 +256,6 @@ void Z407Dial::set_state_(DialState state) {
   ESP_LOGI(TAG, "State: %s -> %s", dial_state_to_string(this->state_), dial_state_to_string(state));
   this->state_ = state;
   this->state_callbacks_.call(state);
-  this->publish_connected_();
-}
-
-void Z407Dial::publish_connected_() {
-  // Connected binary_sensor subscribes via add_on_state_callback
 }
 
 const char *dial_state_to_string(DialState state) {

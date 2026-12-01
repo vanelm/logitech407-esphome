@@ -72,8 +72,23 @@ switch:
 esp32_ble:
   # Short name in advertising (dial discovers by FDC2 UUID; name is cosmetic)
   name: "Z407"
+  advertising: true
 
+# Static GATT table — advertise: true is what puts 0xFDC2 on air (nRF should see "Z407")
 esp32_ble_server:
+  services:
+    - uuid: 0xFDC2
+      advertise: true
+      characteristics:
+        - id: z407_response
+          uuid: b84ac9c6-29c5-46d4-bba1-9d534784330f
+          read: true
+          notify: true
+        - id: z407_command
+          uuid: c2e758b9-0e78-41e0-b0cb-98a593193fc5
+          write: true
+          write_no_response: true
+
 
 # XIAO ESP32C6 yellow user LED (GPIO15, active-low). Red LED is charge-only.
 output:
@@ -118,6 +133,8 @@ external_components:
 
 z407_dial:
   id: dial
+  command_characteristic: z407_command
+  response_characteristic: z407_response
   on_volume_up:
     - homeassistant.action:
         action: media_player.volume_up

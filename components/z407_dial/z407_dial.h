@@ -5,7 +5,6 @@
 #include "esphome/core/log.h"
 #include "esphome/components/esp32_ble_server/ble_server.h"
 #include "esphome/components/esp32_ble_server/ble_characteristic.h"
-#include "esphome/components/esp32_ble_server/ble_service.h"
 #include "esphome/components/z407_protocol/z407_protocol.h"
 
 #include <span>
@@ -29,15 +28,24 @@ enum class DialState {
 class Z407DialBinarySensor;
 
 /**
- * GATT server that impersonates a Logitech Z407 speaker so the stock dial
- * can be used as a smart-home remote (no hardware mods, no MITM).
+ * Protocol handler for a stock Z407 dial.
+ *
+ * GATT service/characteristics are declared in YAML on esp32_ble_server
+ * (advertise: true) so advertising is owned by ESPHome's static service path.
+ * This component wires writes/notifies and maps commands to triggers.
  */
 class Z407Dial : public Component {
  public:
   void setup() override;
-  void loop() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_BLUETOOTH; }
+
+  void set_command_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
+    this->command_char_ = characteristic;
+  }
+  void set_response_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
+    this->response_char_ = characteristic;
+  }
 
   DialState get_state() const { return this->state_; }
   bool is_ready() const { return this->state_ == DialState::READY; }
@@ -100,25 +108,20 @@ class Z407Dial : public Component {
   }
 
  protected:
-  void setup_service_();
-  void setup_characteristics_();
-  void start_service_if_ready_();
   void handle_command_write_(std::span<const uint8_t> data, uint16_t conn_id);
   void notify_response_(std::initializer_list<uint8_t> bytes);
   void notify_confirmation_(uint16_t command);
   void notify_input_status_(uint16_t input_command);
   void dispatch_command_(uint16_t command);
   void set_state_(DialState state);
-  void publish_connected_();
+  void ensure_advertising_();
   static std::string format_hex_(std::span<const uint8_t> data);
 
-  esp32_ble_server::BLEService *service_{nullptr};
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
   esp32_ble_server::BLECharacteristic *response_char_{nullptr};
 
   DialState state_{DialState::IDLE};
-  bool setup_complete_{false};
-  bool service_started_{false};
+  bool advertising_held_{false};
 
   Z407DialBinarySensor *connected_sensor_{nullptr};
 

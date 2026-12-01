@@ -3,10 +3,13 @@ Z407 Dial Emulator for ESPHome
 
 Impersonates a Logitech Z407 speaker over BLE so the stock dial can drive
 Home Assistant actions (media_player volume / transport, etc.).
+
+GATT service 0xFDC2 must be declared on esp32_ble_server in YAML with
+advertise: true; this component binds to those characteristics.
 """
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import esp32_ble
+from esphome.components import esp32_ble, esp32_ble_server
 from esphome.const import CONF_ID, CONF_TRIGGER_ID
 from esphome import automation
 
@@ -14,6 +17,9 @@ DEPENDENCIES = ["esp32_ble_server"]
 AUTO_LOAD = ["esp32_ble_server", "z407_protocol"]
 CODEOWNERS = ["@vanelm"]
 MULTI_CONF = False
+
+CONF_COMMAND_CHARACTERISTIC = "command_characteristic"
+CONF_RESPONSE_CHARACTERISTIC = "response_characteristic"
 
 CONF_ON_VOLUME_UP = "on_volume_up"
 CONF_ON_VOLUME_DOWN = "on_volume_down"
@@ -96,6 +102,12 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(Z407Dial),
+            cv.Required(CONF_COMMAND_CHARACTERISTIC): cv.use_id(
+                esp32_ble_server.BLECharacteristic
+            ),
+            cv.Required(CONF_RESPONSE_CHARACTERISTIC): cv.use_id(
+                esp32_ble_server.BLECharacteristic
+            ),
             cv.Optional(CONF_ON_VOLUME_UP): _automation_schema(Z407VolumeUpTrigger),
             cv.Optional(CONF_ON_VOLUME_DOWN): _automation_schema(Z407VolumeDownTrigger),
             cv.Optional(CONF_ON_PLAY_PAUSE): _automation_schema(Z407PlayPauseTrigger),
@@ -129,6 +141,11 @@ async def to_code(config):
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+
+    command_char = await cg.get_variable(config[CONF_COMMAND_CHARACTERISTIC])
+    response_char = await cg.get_variable(config[CONF_RESPONSE_CHARACTERISTIC])
+    cg.add(var.set_command_characteristic(command_char))
+    cg.add(var.set_response_characteristic(response_char))
 
     # Trigger classes live in automation.h (external component include path)
     cg.add_global(
