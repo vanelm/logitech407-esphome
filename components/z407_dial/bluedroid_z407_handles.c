@@ -29,8 +29,9 @@ UINT16 __wrap_GATTS_CreateService(tGATT_IF gatt_if, tBT_UUID *p_svc_uuid, UINT16
   // speaker GAP is only handles 1-5 (Device Name + Appearance). Clamp while
   // our gap_attr_db_init wrap is on the stack; later AddCharacteristic calls
   // for PPCP/CAR simply fail to allocate and are ignored.
+  // 0x1800 = GAP — avoid UUID_SERVCLASS_GAP_SERVER (needs sdpdefs.h not always visible)
   if (z407_gap5_ && p_svc_uuid != NULL && p_svc_uuid->len == LEN_UUID_16 &&
-      p_svc_uuid->uu.uuid16 == UUID_SERVCLASS_GAP_SERVER) {
+      p_svc_uuid->uu.uuid16 == 0x1800) {
     num_handles = 5;
   }
   return __real_GATTS_CreateService(gatt_if, p_svc_uuid, svc_inst, num_handles, is_pri);

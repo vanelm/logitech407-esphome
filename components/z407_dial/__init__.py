@@ -160,23 +160,24 @@ if(EXISTS "${_z407_ble_server}")
   if(_z407_bs MATCHES "z407_dial: create FDC2 BEFORE")
     message(STATUS "z407_dial: ble_server.cpp already patched")
   else()
+    # ESPHome 2026.11 uses services_ as vector of entries with .service
     set(_z407_old [=[        // Create the device information service first so
         // it is at the top of the GATT table
         this->device_information_service_->do_create(this);
         // Create all services previously created
-        for (auto *service : this->services_) {
-          if (service == this->device_information_service_) {
+        for (auto &entry : this->services_) {
+          if (entry.service == this->device_information_service_) {
             continue;
           }
-          service->do_create(this);
+          entry.service->do_create(this);
         }
 ]=])
     set(_z407_new [=[        // z407_dial: create FDC2 BEFORE 0x180A (real speaker has no DIS ahead of FDC2)
-        for (auto *service : this->services_) {
-          if (service == this->device_information_service_) {
+        for (auto &entry : this->services_) {
+          if (entry.service == this->device_information_service_) {
             continue;
           }
-          service->do_create(this);
+          entry.service->do_create(this);
         }
         this->device_information_service_->do_create(this);
 ]=])
