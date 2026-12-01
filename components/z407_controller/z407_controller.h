@@ -5,6 +5,7 @@
 #include "esphome/core/preferences.h"
 #include "esphome/components/ble_client/ble_client.h"
 #include "esphome/components/esp32_ble/ble_uuid.h"
+#include "esphome/components/z407_protocol/z407_protocol.h"
 #include <vector>
 #include <string>
 
@@ -13,10 +14,10 @@ namespace z407_controller {
 
 static const char *const TAG = "z407_controller";
 
-// Z407 GATT UUIDs
-static const char *SERVICE_UUID = "0000fdc2-0000-1000-8000-00805f9b34fb";
-static const char *COMMAND_UUID = "c2e758b9-0e78-41e0-b0cb-98a593193fc5";
-static const char *RESPONSE_UUID = "b84ac9c6-29c5-46d4-bba1-9d534784330f";
+// Aliases so existing controller code keeps compiling against shared protocol
+static const char *SERVICE_UUID = z407_protocol::SERVICE_UUID;
+static const char *COMMAND_UUID = z407_protocol::COMMAND_UUID;
+static const char *RESPONSE_UUID = z407_protocol::RESPONSE_UUID;
 
 // Connection states
 enum class Z407State {
@@ -37,23 +38,23 @@ enum class Z407Input {
 
 // Command definitions
 enum class Z407Command : uint16_t {
-  BASS_UP = 0x8000,
-  BASS_DOWN = 0x8001,
-  VOLUME_UP = 0x8002,
-  VOLUME_DOWN = 0x8003,
-  PLAY_PAUSE = 0x8004,
-  NEXT_TRACK = 0x8005,
-  PREVIOUS_TRACK = 0x8006,
-  INPUT_BLUETOOTH = 0x8101,
-  INPUT_AUX = 0x8102,
-  INPUT_USB = 0x8103,
-  BLUETOOTH_PAIR = 0x8200,
-  FACTORY_RESET = 0x8300,
-  PAIRING_ACKNOWLEDGE = 0x8400,
-  PAIRING_INITIATE = 0x8405,
-  SOUND_1 = 0x8501,
-  SOUND_2 = 0x8502,
-  SOUND_3 = 0x8503,
+  BASS_UP = static_cast<uint16_t>(z407_protocol::Command::BASS_UP),
+  BASS_DOWN = static_cast<uint16_t>(z407_protocol::Command::BASS_DOWN),
+  VOLUME_UP = static_cast<uint16_t>(z407_protocol::Command::VOLUME_UP),
+  VOLUME_DOWN = static_cast<uint16_t>(z407_protocol::Command::VOLUME_DOWN),
+  PLAY_PAUSE = static_cast<uint16_t>(z407_protocol::Command::PLAY_PAUSE),
+  NEXT_TRACK = static_cast<uint16_t>(z407_protocol::Command::NEXT_TRACK),
+  PREVIOUS_TRACK = static_cast<uint16_t>(z407_protocol::Command::PREVIOUS_TRACK),
+  INPUT_BLUETOOTH = static_cast<uint16_t>(z407_protocol::Command::INPUT_BLUETOOTH),
+  INPUT_AUX = static_cast<uint16_t>(z407_protocol::Command::INPUT_AUX),
+  INPUT_USB = static_cast<uint16_t>(z407_protocol::Command::INPUT_USB),
+  BLUETOOTH_PAIR = static_cast<uint16_t>(z407_protocol::Command::BLUETOOTH_PAIR),
+  FACTORY_RESET = static_cast<uint16_t>(z407_protocol::Command::FACTORY_RESET),
+  PAIRING_ACKNOWLEDGE = static_cast<uint16_t>(z407_protocol::Command::PAIRING_ACKNOWLEDGE),
+  PAIRING_INITIATE = static_cast<uint16_t>(z407_protocol::Command::PAIRING_INITIATE),
+  SOUND_1 = static_cast<uint16_t>(z407_protocol::Command::SOUND_1),
+  SOUND_2 = static_cast<uint16_t>(z407_protocol::Command::SOUND_2),
+  SOUND_3 = static_cast<uint16_t>(z407_protocol::Command::SOUND_3),
 };
 
 // Forward declarations for platform components

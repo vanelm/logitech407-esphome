@@ -22,10 +22,11 @@ My repo is full of years of python with a smattering of GO. However, I have done
 - ✅ **Discovery Mode** - Find your Z407's MAC address without external tools
 - ✅ **State Tracking** - Tracks current input source
 - ✅ **Home Assistant Integration** - Native entities (buttons, select, sensors)
+- ✅ **Dial Emulator** - Use the stock Z407 dial as a smart remote (separate ESP)
 
 ## Hardware Requirements
 
-- **ESP32 Development Board** (ESP32-DevKitC or similar)
+- **ESP32 Development Board** (ESP32-DevKitC or similar) — one for speaker control, optionally a second for the dial emulator
 - **Logitech Z407 Speakers**
 - **USB Power Supply** for ESP32
 
@@ -87,19 +88,48 @@ Add to your ESPHome YAML:
 ```yaml
 external_components:
   - source: github://stratus-ss/logitech407-esphome
-    components: [z407_controller]
+    components: [z407_controller, z407_protocol]
+  # Optional — dial emulator on a second ESP:
+  # components: [z407_dial, z407_protocol]
 ```
 
 ### Method 2: Local Component
 
-1. Copy the `components/z407_controller` directory to your ESPHome `custom_components` folder
-2. Reference it in your YAML:
+1. Copy the `components/` packages you need into your ESPHome `custom_components` folder
+2. Reference them in your YAML:
 
 ```yaml
 external_components:
   - source: custom_components
-    components: [z407_controller]
+    components: [z407_controller, z407_protocol]
 ```
+
+## Dial Emulator (smart control)
+
+Use the **original Z407 dial** as a Home Assistant remote without modifying it. A second ESP advertises as a Z407 speaker (GATT server); the dial connects to that ESP and gestures become `homeassistant.action` calls (e.g. `media_player.volume_up`).
+
+| Dial gesture | BLE command | Typical HA action |
+|--------------|-------------|-------------------|
+| Rotate +/− | `0x8002` / `0x8003` | `media_player.volume_up` / `volume_down` |
+| 1× click | `0x8004` | `media_player.media_play_pause` |
+| 2× click | `0x8005` | `media_player.media_next_track` |
+| 3× click | `0x8006` | `media_player.media_previous_track` |
+| Bottom BT (pair) | `0x8200` | `on_bluetooth_pair` |
+| Bottom wired / BT input | `0x8102` / `0x8103` / `0x8101` | `on_input_aux` / `on_input_usb` / `on_input_bluetooth` |
+
+Input switches also emit status frames `CF05` (AUX / purple LED), `CF06` (USB / white LED), `CF04` (Bluetooth / blue LED) so the dial LED stays in sync.
+
+Chimes (`0x8501` / `0x8502` / `0x8503`) expose as `on_sound_1` / `on_sound_2` / `on_sound_3`. Prefer an HA **event** entity (not a button) — buttons are for presses toward the device; dial chimes are inbound events. The example blinks the ESP32-C6 onboard LED and fires `event.z407_dial_sound`.
+
+**Bring-up:**
+
+1. Keep your `z407_controller` ESP connected to the real speakers (so they stop advertising the control service), **or** power the speakers off — otherwise the dial may latch onto the real Z407 instead of the emulator.
+2. Flash [`examples/z407_dial.yaml`](examples/z407_dial.yaml) to a **separate** ESP32; set `media_player` to your entity id.
+3. In Home Assistant, allow the dial ESP to perform actions (ESPHome device → Configure → Allow device to perform home assistant actions).
+4. Wake the dial (batteries / rotate). Logs should show handshake → `Ready`, and `Z407 Dial Connected` turns on.
+5. After ~5 minutes idle the dial disconnects; the next gesture reconnects (advertising resumes automatically).
+
+This is **not** a MITM proxy: dial commands go to HA only. Speaker volume still goes through `z407_controller`.
 
 ## Code Flow Documentation
 
