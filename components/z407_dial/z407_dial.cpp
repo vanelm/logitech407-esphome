@@ -77,14 +77,15 @@ void Z407Dial::ensure_advertising_() {
     return;
 
   // Real speaker ADV has no Complete Local Name — only flags, Logitech mfg data, FFC0+FDC2.
-  // Drop the name from the ADV packet so the dial's filter can match.
+  // FFC0 is advertising-only (not present in the real GATT table).
   esp32_ble::global_ble->advertising_set_service_data_and_name(std::span<const uint8_t>{}, false);
   esp32_ble::global_ble->advertising_clear_priority_uuid();
+  esp32_ble::global_ble->advertising_add_service_uuid(esp32_ble::ESPBTUUID::from_uint16(0xFFC0));
 
   if (!this->advertising_held_) {
     esp32_ble::global_ble->advertising_start();
     this->advertising_held_ = true;
-    ESP_LOGI(TAG, "BLE advertising hold taken (no local name; expect FFC0+FDC2 + Logitech mfg)");
+    ESP_LOGI(TAG, "BLE advertising hold taken (ADV: FFC0+FDC2 + Logitech mfg; GATT: FDC2 only)");
   } else {
     esp32_ble::global_ble->advertising_refresh();
   }
@@ -124,18 +125,19 @@ void Z407Dial::handle_command_write_(std::span<const uint8_t> data, uint16_t con
   }
 
   if (command == static_cast<uint16_t>(Command::PAIRING_ACKNOWLEDGE)) {
-    ESP_LOGI(TAG, "Handshake step 2: got 0x8400 → notify D4 00 01 then D4 00 03");
-    this->notify_response_({0xD4, 0x00, 0x01});
+    // Captured from real speaker after 0x8400: CF 0B, then D4 00 02
+    ESP_LOGI(TAG, "Handshake step 2: got 0x8400 → CF 0B then D4 00 02 (+compat 01/03)");
+    this->notify_response_({0xCF, 0x0B});
     this->set_timeout("z407_hs2a", 20, [this]() {
-      ESP_LOGI(TAG, "Handshake step 2 notify D4 00 03");
-      this->notify_response_({0xD4, 0x00, 0x03});
-    });
-    this->set_timeout("z407_hs2b", 50, [this]() {
-      ESP_LOGI(TAG, "Handshake step 2 retry notify D4 00 01 / D4 00 03");
+      this->notify_response_({0xD4, 0x00, 0x02});
       this->notify_response_({0xD4, 0x00, 0x01});
       this->notify_response_({0xD4, 0x00, 0x03});
     });
-    // Dial LED follows CF0x status frames from the speaker after connect
+    this->set_timeout("z407_hs2b", 50, [this]() {
+      this->notify_response_({0xCF, 0x0B});
+      this->notify_response_({0xD4, 0x00, 0x02});
+    });
+    // Dial LED follows CF0x input status (CF05=AUX purple on this setup)
     this->set_timeout("z407_post_hs_status", 100, [this]() {
       ESP_LOGI(TAG, "Post-handshake input status CF05 (AUX / purple LED)");
       this->notify_response_({0xCF, 0x05});
