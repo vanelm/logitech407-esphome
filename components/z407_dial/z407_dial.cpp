@@ -304,8 +304,9 @@ void Z407Dial::ensure_advertising_() {
   if (esp32_ble::global_ble == nullptr)
     return;
 
-  // Real speaker ADV has no Complete Local Name — only flags, Logitech mfg data, FFC0+FDC2.
-  // FFC0 is advertising-only (not present in the real GATT table).
+  // Real speaker ADV (nRF RAW): 02010A 0503C0FFC2FD 09FFDA01160300000000
+  // CMake-patches adv_payload.h → flags 0x0A, UUID then mfg, empty scan rsp.
+  // FFC0 is advertising-only (not in the real GATT table).
   esp32_ble::global_ble->advertising_set_service_data_and_name(std::span<const uint8_t>{}, false);
   esp32_ble::global_ble->advertising_clear_priority_uuid();
   // Only add once — repeated add_service_uuid() would duplicate FFC0 in the ADV packet
@@ -317,7 +318,7 @@ void Z407Dial::ensure_advertising_() {
   if (!this->advertising_held_) {
     esp32_ble::global_ble->advertising_start();
     this->advertising_held_ = true;
-    ESP_LOGI(TAG, "BLE advertising hold taken (ADV: FFC0+FDC2 + Logitech mfg; GATT: FDC2 only)");
+    ESP_LOGI(TAG, "BLE advertising hold taken (speaker ADV: flags 0x0A + FFC0/FDC2 + 0x01DA)");
   } else {
     esp32_ble::global_ble->advertising_refresh();
   }

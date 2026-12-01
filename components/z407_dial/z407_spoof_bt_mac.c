@@ -1,9 +1,14 @@
 // Set ESP_MAC_BT before the controller starts so ADV/connect use a speaker-like
 // address. Must run in ESP_SYSTEM_INIT (not Component::setup — BLE is already up).
 //
+// defines.h is required: ESPHome puts USE_Z407_SPOOF_BT_MAC there, and this .c is
+// not force-included the way C++ translation units are.
+//
 // This TU must export a live symbol: ESPHome builds components into an archive
 // and --gc-sections drops objects with only static ESP_SYSTEM_INIT_FN entries.
 // __init__.py adds -Wl,--undefined=z407_spoof_bt_mac_force_link when spoofing.
+
+#include "esphome/core/defines.h"
 
 #ifdef USE_Z407_SPOOF_BT_MAC
 

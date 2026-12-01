@@ -194,8 +194,60 @@ if(EXISTS "${_z407_ble_server}")
     endif()
   endif()
 endif()
-"""
 
+# Match real Z407 ADV: flags 0x0A, UUID then mfg, empty scan response (no name/tx/dup UUID)
+set(_z407_adv_payload "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/ble_device_base/adv_payload.h")
+if(EXISTS "${_z407_adv_payload}")
+  file(READ "${_z407_adv_payload}" _z407_ap)
+  if(_z407_ap MATCHES "z407_dial: speaker ADV layout")
+    message(STATUS "z407_dial: adv_payload.h already patched")
+  else()
+    set(_z407_ap_old [=[inline void build_adv_packets(const AdvContent &content, AdvPayload &adv, AdvPayload &rsp) {
+  const bool priority = content.priority_uuid.is_set();
+  AdvPayload &extras = priority ? rsp : adv;
+  adv.add_flags(0x06);  // LE general discoverable, BR/EDR not supported
+  extras.add_appearance(content.appearance);
+  if (content.name_in_adv)
+    adv.add_name(content.name, content.name_len);
+  rsp.add_name(content.name, content.name_len);
+  extras.add_manufacturer_data(content.manufacturer_data);
+  rsp.add_tx_power(content.tx_power_dbm);
+  if (priority) {
+    adv.add_uuids({&content.priority_uuid, 1});
+  } else {
+    adv.add_uuids(content.uuids);
+  }
+  rsp.add_uuids(content.uuids, content.priority_uuid);
+  adv.add_service_data(content.service_data);
+  if (!priority)
+    rsp.add_service_data(content.service_data);
+}
+]=])
+    set(_z407_ap_new [=[inline void build_adv_packets(const AdvContent &content, AdvPayload &adv, AdvPayload &rsp) {
+  // z407_dial: speaker ADV layout — 02010A + UUIDs + Logitech mfg; no name/tx/dup in scan rsp
+  (void) rsp;
+  adv.add_flags(0x0A);  // LE general discoverable + LE and BR/EDR Capable (Controller)
+  if (content.priority_uuid.is_set()) {
+    adv.add_uuids({&content.priority_uuid, 1});
+  } else {
+    adv.add_uuids(content.uuids);
+  }
+  adv.add_manufacturer_data(content.manufacturer_data);
+  adv.add_service_data(content.service_data);
+  if (content.name_in_adv)
+    adv.add_name(content.name, content.name_len);
+}
+]=])
+    string(REPLACE "${_z407_ap_old}" "${_z407_ap_new}" _z407_ap_new_file "${_z407_ap}")
+    if(_z407_ap STREQUAL _z407_ap_new_file)
+      message(WARNING "z407_dial: adv_payload.h build_adv_packets pattern not found")
+    else()
+      file(WRITE "${_z407_adv_payload}" "${_z407_ap_new_file}")
+      message(STATUS "z407_dial: patched adv_payload.h for speaker ADV (flags 0x0A, no scan-rsp fluff)")
+    endif()
+  endif()
+endif()
+"""
 
 def _wrap_bluedroid(*symbols: str) -> None:
     for symbol in symbols:
