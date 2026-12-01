@@ -91,15 +91,9 @@ esp32_ble_server:
   # Company ID 0x01DA (Logitech) LE + payload seen on the real speaker
   manufacturer_data: [0xDA, 0x01, 0x16, 0x03, 0x00, 0x00, 0x00, 0x00]
   services:
-    # Declare a minimal DIS ourselves so ESPHome does not auto-append the default
-    # 3-characteristic 0x180A (which shifts FDC2 handles further from the real
-    # speaker layout: response=0x0008, command=0x000B). Real Z407 has NO 0x180A.
-    - uuid: 0x180A
-      advertise: false
-      characteristics:
-        - uuid: 0x2A29
-          read: true
-          value: "Logitech"
+    # FDC2 MUST be listed before 0x180A. z407_dial's pre-script also reorders
+    # ble_server so non-DIS services are created first. Combined with the
+    # Bluedroid handle patch (GAP 1-5, APP@6), response→0x0008 and command→0x000B.
     - uuid: 0xFDC2
       advertise: true
       characteristics:
@@ -112,6 +106,14 @@ esp32_ble_server:
           uuid: c2e758b9-0e78-41e0-b0cb-98a593193fc5
           write: true
           write_no_response: true
+    # Minimal DIS (ESPHome ble_server requires one to reach RUNNING). Created
+    # AFTER FDC2 so it does not steal 0x0006-0x000B. Real Z407 has no 0x180A.
+    - uuid: 0x180A
+      advertise: false
+      characteristics:
+        - uuid: 0x2A29
+          read: true
+          value: "Logitech"
 
 
 # XIAO ESP32C6 yellow user LED (GPIO15, active-low). Red LED is charge-only.

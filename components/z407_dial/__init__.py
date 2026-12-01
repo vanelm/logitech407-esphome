@@ -6,10 +6,16 @@ Home Assistant actions (media_player volume / transport, etc.).
 
 GATT service 0xFDC2 must be declared on esp32_ble_server in YAML with
 advertise: true; this component binds to those characteristics.
+
+Also registers a PlatformIO pre-script that patches Bluedroid so FDC2 lands
+at the same ATT handles as the real speaker (response 0x0008 / command 0x000B).
+Without that the dial finishes SMP and stays silent.
 """
+from pathlib import Path
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import esp32_ble, esp32_ble_server
+from esphome.components import esp32, esp32_ble, esp32_ble_server
 from esphome.const import CONF_ID, CONF_TRIGGER_ID
 from esphome import automation
 
@@ -146,6 +152,13 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
+    # Patch Bluedroid + ble_server create order so ATT handles match the real Z407
+    esp32.add_extra_script(
+        "pre",
+        "patch_z407_gatt_handles.py",
+        Path(__file__).parent / "patch_z407_gatt_handles.py.script",
+    )
+
     # Bluedroid traces — CCCD/value writes show up under GATT/SMP
     esp32_ble.register_bt_logger(
         esp32_ble.BTLoggers.GATT,
