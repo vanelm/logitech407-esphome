@@ -272,7 +272,9 @@ async def to_code(config):
     # Do NOT import idf_private_headers_* — those only exist on ESPHome dev > 2026.11.1
     # and an ImportError becomes "Component not found: z407_dial".
     add_src_cmake(_BLE_SERVER_PATCH_CMAKE)
-    if getattr(CORE, "using_toolchain_esp_idf", False):
+    # Always wrap on ESP-IDF (HA 2026.11 sets using_toolchain_esp_idf; don't rely only on it —
+    # without wraps GAP grows / 0x1801 returns and handles shift +3 → dial ATT goes nowhere).
+    if getattr(CORE, "using_toolchain_esp_idf", False) or CORE.is_esp32:
         _wrap_bluedroid(
             "gatt_profile_db_init",
             "gap_attr_db_init",

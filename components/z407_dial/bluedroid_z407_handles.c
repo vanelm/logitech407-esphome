@@ -8,6 +8,8 @@
 
 #include <stdbool.h>
 
+#include "esp_rom_sys.h"
+
 #include "common/bt_target.h"
 #include "gatt_int.h"
 #include "stack/gatt_api.h"
@@ -24,14 +26,17 @@ UINT16 __real_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
 static bool z407_gap5_;
 
 // Real Z407 has no Generic Attribute service (0x1801).
-void __wrap_gatt_profile_db_init(void) {}
+void __wrap_gatt_profile_db_init(void) {
+  esp_rom_printf("[z407_handles] skip 0x1801 (gatt_profile_db_init)\n");
+}
 
 UINT16 __wrap_GATTS_CreateService(tGATT_IF gatt_if, tBT_UUID *p_svc_uuid, UINT16 svc_inst,
                                   UINT16 num_handles, BOOLEAN is_pri) {
-  // Stock gap_attr_db_init reserves GAP_MAX_ATTR_NUM (~11) handles; the real
-  // speaker GAP is only handles 1-5 (Device Name + Appearance).
-  if (z407_gap5_ && p_svc_uuid != NULL && p_svc_uuid->len == LEN_UUID_16 &&
-      p_svc_uuid->uu.uuid16 == 0x1800) {
+  // Always clamp GAP to 5 handles (svc + name + appearance) — stock Bluedroid
+  // asks for GAP_MAX_ATTR_NUM and then also adds pref-conn / addr-resolution.
+  if (p_svc_uuid != NULL && p_svc_uuid->len == LEN_UUID_16 &&
+      p_svc_uuid->uu.uuid16 == UUID_SERVCLASS_GAP_SERVER) {
+    esp_rom_printf("[z407_handles] GAP CreateService %u → 5\n", (unsigned) num_handles);
     num_handles = 5;
   }
   return __real_GATTS_CreateService(gatt_if, p_svc_uuid, svc_inst, num_handles, is_pri);
@@ -41,6 +46,7 @@ void __wrap_gap_attr_db_init(void) {
   gatt_cb.hdl_cfg.gatt_start_hdl = 50;
   gatt_cb.hdl_cfg.gap_start_hdl = 1;
   gatt_cb.hdl_cfg.app_start_hdl = 6;
+  esp_rom_printf("[z407_handles] gap_attr_db_init gap=1 app=6 gatt=50\n");
 
   z407_gap5_ = true;
   __real_gap_attr_db_init();
@@ -50,6 +56,15 @@ void __wrap_gap_attr_db_init(void) {
 UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uuid, tGATT_PERM perm,
                                       tGATT_CHAR_PROP property, tGATT_ATTR_VAL *attr_val,
                                       tGATTS_ATTR_CONTROL *control) {
+  // During GAP init only keep Device Name + Appearance (real speaker GAP is 1-5).
+  if (z407_gap5_ && p_char_uuid != NULL && p_char_uuid->len == LEN_UUID_16) {
+    UINT16 u = p_char_uuid->uu.uuid16;
+    if (u != GATT_UUID_GAP_DEVICE_NAME && u != GATT_UUID_GAP_ICON) {
+      esp_rom_printf("[z407_handles] skip GAP char uuid=0x%04x\n", (unsigned) u);
+      return 0;
+    }
+  }
+
   // Real speaker response char: props=0x92 = READ|NOTIFY|EXT_PROP (no 0x2900 descr;
   // only CCCD at 0x0009). ESPHome YAML cannot set EXT; OR it in for notify-only
   // 128-bit chars (our FDC2 response — command is write-only).

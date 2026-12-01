@@ -446,6 +446,13 @@ void Z407Dial::dump_config() {
   ESP_LOGCONFIG(TAG, "  Response UUID: %s", RESPONSE_UUID);
   ESP_LOGCONFIG(TAG, "  Handles: response=0x%04X cccd=0x%04X command=0x%04X",
                 this->response_handle_, this->response_cccd_handle_, this->command_handle_);
+  if (this->response_handle_ != 0x0008 || this->command_handle_ != 0x000B) {
+    ESP_LOGE(TAG,
+             "  HANDLE LAYOUT WRONG (want resp=0x0008 cmd=0x000B) — Bluedroid wraps missing/"
+             "GAP grew; bonded dial will write into the void");
+  } else {
+    ESP_LOGCONFIG(TAG, "  Handle layout: matches real speaker");
+  }
   ESP_LOGCONFIG(TAG, "  DIS 0x180A stripped: %s", YESNO(this->dis_stripped_));
   ESP_LOGCONFIG(TAG, "  Advertising hold: %s", YESNO(this->advertising_held_));
 #ifdef USE_Z407_SPOOF_BT_MAC
