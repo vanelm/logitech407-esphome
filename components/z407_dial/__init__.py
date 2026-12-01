@@ -5,17 +5,20 @@ Impersonates a Logitech Z407 speaker over BLE so the stock dial can drive
 Home Assistant actions (media_player volume / transport, etc.).
 
 GATT service 0xFDC2 must be declared on esp32_ble_server in YAML with
-advertise: true; this component binds to those characteristics.
+advertise: true (before 0x180A); this component binds to those characteristics.
 
-Also registers a PlatformIO pre-script that patches Bluedroid so FDC2 lands
-at the same ATT handles as the real speaker (response 0x0008 / command 0x000B).
-Without that the dial finishes SMP and stays silent.
+Bluedroid linker wraps + a CMake patch force the real-speaker ATT layout
+(GAP 1-5, FDC2 6-B → response 0x0008 / command 0x000B). Without that the dial
+finishes SMP and never writes 0x8405.
 """
-from pathlib import Path
-
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import esp32, esp32_ble, esp32_ble_server
+from esphome.components import esp32_ble, esp32_ble_server
+from esphome.components.esp32 import (
+    add_src_cmake,
+    idf_private_headers_cmake,
+    idf_private_headers_supported,
+)
 from esphome.const import CONF_ID, CONF_TRIGGER_ID
 from esphome import automation
 
@@ -150,14 +153,76 @@ CONFIG_SCHEMA = cv.All(
     cv.only_on("esp32"),
 )
 
+# Create FDC2 before Device Information so handles land at 0x0006-0x000B.
+# CMake [=*[...]=*] brackets keep real newlines for string(REPLACE).
+_BLE_SERVER_PATCH_CMAKE = r"""
+# z407_dial: reorder esp32_ble_server service creation (FDC2 before DIS)
+set(_z407_ble_server "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/esp32_ble_server/ble_server.cpp")
+if(EXISTS "${_z407_ble_server}")
+  file(READ "${_z407_ble_server}" _z407_bs)
+  if(_z407_bs MATCHES "z407_dial: create FDC2 BEFORE")
+    message(STATUS "z407_dial: ble_server.cpp already patched")
+  else()
+    set(_z407_old [=[        // Create the device information service first so
+        // it is at the top of the GATT table
+        this->device_information_service_->do_create(this);
+        // Create all services previously created
+        for (auto *service : this->services_) {
+          if (service == this->device_information_service_) {
+            continue;
+          }
+          service->do_create(this);
+        }
+]=])
+    set(_z407_new [=[        // z407_dial: create FDC2 BEFORE 0x180A (real speaker has no DIS ahead of FDC2)
+        for (auto *service : this->services_) {
+          if (service == this->device_information_service_) {
+            continue;
+          }
+          service->do_create(this);
+        }
+        this->device_information_service_->do_create(this);
+]=])
+    string(REPLACE "${_z407_old}" "${_z407_new}" _z407_bs_new "${_z407_bs}")
+    if(_z407_bs STREQUAL _z407_bs_new)
+      message(WARNING "z407_dial: ble_server.cpp create-order pattern not found")
+    else()
+      file(WRITE "${_z407_ble_server}" "${_z407_bs_new}")
+      message(STATUS "z407_dial: patched ble_server.cpp create order (FDC2 before DIS)")
+    endif()
+  endif()
+endif()
+"""
+
+
+def _wrap_bluedroid(*symbols: str) -> None:
+    for symbol in symbols:
+        cg.add_build_flag(f"-Wl,--wrap={symbol}")
+        cg.add_build_flag(f"-Wl,--undefined=__wrap_{symbol}")
+
 
 async def to_code(config):
-    # Patch Bluedroid + ble_server create order so ATT handles match the real Z407
-    esp32.add_extra_script(
-        "pre",
-        "patch_z407_gatt_handles.py",
-        Path(__file__).parent / "patch_z407_gatt_handles.py.script",
-    )
+    # Native ESP-IDF toolchain (HA 2026): linker wraps + CMake patch.
+    # PlatformIO pre-scripts do not run on this path — that is why handles
+    # stayed at 0x002D/0x0030 after the earlier attempt.
+    if idf_private_headers_supported():
+        cg.add_define("USE_Z407_DIAL_BLUEDROID_HANDLES")
+        _wrap_bluedroid(
+            "gatt_profile_db_init",
+            "gap_attr_db_init",
+            "GATTS_CreateService",
+        )
+        add_src_cmake(
+            idf_private_headers_cmake(
+                "bt",
+                "z407_dial/bluedroid_z407_handles.c",
+                "USE_Z407_DIAL_BLUEDROID_HANDLES",
+            )
+        )
+        add_src_cmake(_BLE_SERVER_PATCH_CMAKE)
+    else:
+        # Still try to reorder DIS even without private BT headers
+        add_src_cmake(_BLE_SERVER_PATCH_CMAKE)
 
     # Bluedroid traces — CCCD/value writes show up under GATT/SMP
     esp32_ble.register_bt_logger(
