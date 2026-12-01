@@ -5,10 +5,13 @@
 namespace esphome {
 namespace z407_protocol {
 
-// Z407 GATT UUIDs (speaker is GATT server, dial/remote is GATT client)
+// Z407 GATT UUIDs (speaker is GATT server, dial/remote is GATT client).
+// Advertising also carries 0xFFC0 + Logitech manufacturer data (0x01DA); control I/O is on FDC2.
 static const char *const SERVICE_UUID = "0000fdc2-0000-1000-8000-00805f9b34fb";
 static const char *const COMMAND_UUID = "c2e758b9-0e78-41e0-b0cb-98a593193fc5";
 static const char *const RESPONSE_UUID = "b84ac9c6-29c5-46d4-bba1-9d534784330f";
+static constexpr uint16_t ADVERTISED_COMPANION_UUID = 0xFFC0;
+static constexpr uint16_t LOGITECH_COMPANY_ID = 0x01DA;
 
 enum class Command : uint16_t {
   BASS_UP = 0x8000,

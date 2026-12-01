@@ -60,7 +60,7 @@ void Z407Dial::setup() {
   this->set_interval("z407_adv_wait", 15000, [this]() {
     if (this->state_ == DialState::IDLE) {
       this->ensure_advertising_();
-      ESP_LOGI(TAG, "Waiting for dial — expect nRF name 'Z407' / UUID 0xFDC2 (MAC of this ESP)");
+      ESP_LOGI(TAG, "Waiting for dial — nRF: nameless + 0xFFC0/0xFDC2 + Logitech mfg 0x01DA");
     }
   });
 
@@ -71,13 +71,15 @@ void Z407Dial::ensure_advertising_() {
   if (esp32_ble::global_ble == nullptr)
     return;
 
-  // Keep FDC2 in the primary advertising packet (same as real speaker)
-  esp32_ble::global_ble->advertising_set_priority_uuid(esp32_ble::ESPBTUUID::from_uint16(0xFDC2));
+  // Real speaker ADV has no Complete Local Name — only flags, Logitech mfg data, FFC0+FDC2.
+  // Drop the name from the ADV packet so the dial's filter can match.
+  esp32_ble::global_ble->advertising_set_service_data_and_name(std::span<const uint8_t>{}, false);
+  esp32_ble::global_ble->advertising_clear_priority_uuid();
 
   if (!this->advertising_held_) {
     esp32_ble::global_ble->advertising_start();
     this->advertising_held_ = true;
-    ESP_LOGI(TAG, "BLE advertising hold taken (priority UUID 0xFDC2)");
+    ESP_LOGI(TAG, "BLE advertising hold taken (no local name; expect FFC0+FDC2 + Logitech mfg)");
   } else {
     esp32_ble::global_ble->advertising_refresh();
   }

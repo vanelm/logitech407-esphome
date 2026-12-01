@@ -70,13 +70,20 @@ switch:
     internal: true
 
 esp32_ble:
-  # Short name in advertising (dial discovers by FDC2 UUID; name is cosmetic)
-  name: "Z407"
+  # Real speaker does NOT put Complete Local Name in ADV (shows as N/A in nRF).
+  # Keep GATT/hostname separate; dial filters on mfg data + UUIDs, not the name.
   advertising: true
 
-# Static GATT table — advertise: true is what puts 0xFDC2 on air (nRF should see "Z407")
+# Match real Z407 advertising: Logitech mfg data + 0xFFC0 + 0xFDC2 (no local name).
+# GATT control stays on 0xFDC2 (128-bit command/response chars) — NOT 0xFFC1/FFC2.
 esp32_ble_server:
+  # Company ID 0x01DA (Logitech) LE + payload seen on the real speaker
+  manufacturer_data: [0xDA, 0x01, 0x16, 0x03, 0x00, 0x00, 0x00, 0x00]
   services:
+    # Advertised alongside FDC2 on the real unit; stub so the UUID is on air
+    - uuid: 0xFFC0
+      advertise: true
+      characteristics: []
     - uuid: 0xFDC2
       advertise: true
       characteristics:
