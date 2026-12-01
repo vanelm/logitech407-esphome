@@ -33,12 +33,21 @@ class Z407DialBinarySensor;
  * GATT service/characteristics are declared in YAML on esp32_ble_server
  * (advertise: true) so advertising is owned by ESPHome's static service path.
  * This component wires writes/notifies and maps commands to triggers.
+ *
+ * The stock dial (Crowley / field logs) expects: bonded peer, speaker-like
+ * GATT layout, and the peripheral to kick off encryption on connect. Without
+ * that it sits connected and silent, then leaves with HCI 0x13.
  */
 class Z407Dial : public Component {
  public:
   void setup() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_BLUETOOTH; }
+
+  // Registered via esp32_ble.register_gatts_event_handler — raw ATT visibility
+  void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
+                           esp_ble_gatts_cb_param_t *param);
+  void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param);
 
   void set_command_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
     this->command_char_ = characteristic;
@@ -133,6 +142,12 @@ class Z407Dial : public Component {
   bool advertising_held_{false};
   bool ffc0_uuid_added_{false};
   bool saw_command_write_{false};
+  bool saw_any_att_{false};
+  bool encryption_started_{false};
+  uint16_t response_handle_{0};
+  uint16_t command_handle_{0};
+  uint16_t response_cccd_handle_{0};
+  esp_bd_addr_t peer_bda_{};
 
   Z407DialBinarySensor *connected_sensor_{nullptr};
 

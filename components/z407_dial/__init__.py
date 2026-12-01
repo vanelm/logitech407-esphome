@@ -104,6 +104,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(Z407Dial),
+            cv.GenerateID(esp32_ble.CONF_BLE_ID): cv.use_id(esp32_ble.ESP32BLE),
             cv.Required(CONF_COMMAND_CHARACTERISTIC): cv.use_id(
                 esp32_ble_server.BLECharacteristic
             ),
@@ -154,6 +155,11 @@ async def to_code(config):
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+
+    ble = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
+    # Raw ATT + connect BDA (needed to kick encryption like the real speaker)
+    esp32_ble.register_gatts_event_handler(ble, var)
+    esp32_ble.register_gap_event_handler(ble, var)
 
     command_char = await cg.get_variable(config[CONF_COMMAND_CHARACTERISTIC])
     response_char = await cg.get_variable(config[CONF_RESPONSE_CHARACTERISTIC])

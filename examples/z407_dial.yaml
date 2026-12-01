@@ -77,17 +77,33 @@ esp32_ble:
   # Real speaker does NOT put Complete Local Name in ADV (shows as N/A in nRF).
   # Keep GATT/hostname separate; dial filters on mfg data + UUIDs, not the name.
   advertising: true
+  io_capability: none
+  # Bonding required — without auth_req_mode / pairing_enabled the dial connects,
+  # never finishes SMP ("Deleting unpaired device"), and never writes 0x8405.
+  auth_req_mode: bond
 
 # ADV matches real speaker: Logitech mfg + 0xFFC0 + 0xFDC2 (no local name).
 # GATT dump of the real unit: only 0x1800 + 0xFDC2 — 0xFFC0 is advertising-only.
+# pairing_enabled: true is REQUIRED so esp32_ble_server answers SEC_REQ (defines
+# USE_ESP32_BLE_SERVER_SECURITY). z407_dial also calls esp_ble_set_encryption on connect.
 esp32_ble_server:
+  pairing_enabled: true
   # Company ID 0x01DA (Logitech) LE + payload seen on the real speaker
   manufacturer_data: [0xDA, 0x01, 0x16, 0x03, 0x00, 0x00, 0x00, 0x00]
   services:
+    # Declare a minimal DIS ourselves so ESPHome does not auto-append the default
+    # 3-characteristic 0x180A (which shifts FDC2 handles further from the real
+    # speaker layout: response=0x0008, command=0x000B). Real Z407 has NO 0x180A.
+    - uuid: 0x180A
+      advertise: false
+      characteristics:
+        - uuid: 0x2A29
+          read: true
+          value: "Logitech"
     - uuid: 0xFDC2
       advertise: true
       characteristics:
-        # Real props: response READ|NOTIFY (0x92), command WRITE|WRITE_NR (0x0C)
+        # Real props: response READ|NOTIFY|EXT (0x92), command WRITE|WRITE_NR (0x0C)
         - id: z407_response
           uuid: b84ac9c6-29c5-46d4-bba1-9d534784330f
           read: true

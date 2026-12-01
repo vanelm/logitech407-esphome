@@ -1,8 +1,10 @@
 #include "z407_dial.h"
 #include "esphome/core/application.h"
 #include "esphome/components/esp32_ble/ble.h"
+#include "esphome/components/esp32_ble/ble_uuid.h"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #ifdef USE_ESP32
@@ -11,6 +13,39 @@ namespace esphome {
 namespace z407_dial {
 
 using namespace z407_protocol;
+
+namespace {
+
+const char *gatts_event_name_(esp_gatts_cb_event_t event) {
+  switch (event) {
+    case ESP_GATTS_CONNECT_EVT:
+      return "CONNECT";
+    case ESP_GATTS_DISCONNECT_EVT:
+      return "DISCONNECT";
+    case ESP_GATTS_READ_EVT:
+      return "READ";
+    case ESP_GATTS_WRITE_EVT:
+      return "WRITE";
+    case ESP_GATTS_EXEC_WRITE_EVT:
+      return "EXEC_WRITE";
+    case ESP_GATTS_MTU_EVT:
+      return "MTU";
+    case ESP_GATTS_CONF_EVT:
+      return "CONF";
+    case ESP_GATTS_ADD_CHAR_EVT:
+      return "ADD_CHAR";
+    case ESP_GATTS_ADD_CHAR_DESCR_EVT:
+      return "ADD_DESCR";
+    case ESP_GATTS_CREATE_EVT:
+      return "CREATE_SVC";
+    case ESP_GATTS_START_EVT:
+      return "START_SVC";
+    default:
+      return nullptr;
+  }
+}
+
+}  // namespace
 
 std::string Z407Dial::format_hex_(std::span<const uint8_t> data) {
   std::string out;
@@ -40,15 +75,25 @@ void Z407Dial::setup() {
   }
 
   esp32_ble_server::global_ble_server->on_connect([this](uint16_t conn_id) {
-    ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — expect: CCCD on response, then WRITE 84 05",
+    ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — expect: encrypt → CCCD → WRITE 84 05",
              static_cast<unsigned>(conn_id));
+    ESP_LOGI(TAG,
+             "  Our handles so far: response=0x%04X cccd=0x%04X command=0x%04X "
+             "(real speaker: resp=0x0008 cmd=0x000B)",
+             this->response_handle_, this->response_cccd_handle_, this->command_handle_);
     this->saw_command_write_ = false;
+    this->saw_any_att_ = false;
+    this->encryption_started_ = false;
     this->set_state_(DialState::CONNECTED);
   });
 
   esp32_ble_server::global_ble_server->on_disconnect([this](uint16_t conn_id) {
-    ESP_LOGI(TAG, "Dial DISCONNECTED (conn_id=%u) saw_command_write=%s — advertising resumes",
-             static_cast<unsigned>(conn_id), YESNO(this->saw_command_write_));
+    ESP_LOGI(TAG,
+             "Dial DISCONNECTED (conn_id=%u) saw_att=%s saw_command_write=%s enc_started=%s — "
+             "advertising resumes",
+             static_cast<unsigned>(conn_id), YESNO(this->saw_any_att_),
+             YESNO(this->saw_command_write_), YESNO(this->encryption_started_));
+    this->encryption_started_ = false;
     this->set_state_(DialState::IDLE);
   });
 
@@ -85,13 +130,142 @@ void Z407Dial::setup() {
   // While connected but silent, remind what we are waiting for
   this->set_interval("z407_conn_wait", 3000, [this]() {
     if (this->state_ == DialState::CONNECTED && !this->saw_command_write_) {
-      ESP_LOGW(TAG, "Connected but no GATT writes yet — dial has not sent 0x8405 / CCCD?");
+      ESP_LOGW(TAG,
+               "Connected but silent — att=%s enc=%s (need SEC + CCCD + 0x8405). "
+               "handles resp=0x%04X cmd=0x%04X",
+               YESNO(this->saw_any_att_), YESNO(this->encryption_started_),
+               this->response_handle_, this->command_handle_);
     } else if (this->state_ == DialState::HANDSHAKING) {
       ESP_LOGI(TAG, "Handshaking… (waiting for 0x8400 or finishing notifies)");
     }
   });
 
-  ESP_LOGI(TAG, "Setup complete — RX/TX logged at INFO; enable BT GATT VERBOSE for CCCD/ATT");
+  ESP_LOGI(TAG, "Setup complete — will kick esp_ble_set_encryption on dial connect");
+}
+
+void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
+                                   esp_ble_gatts_cb_param_t *param) {
+  switch (event) {
+    case ESP_GATTS_CONNECT_EVT: {
+      char addr[18];
+      const auto &c = param->connect;
+      snprintf(addr, sizeof(addr), "%02X:%02X:%02X:%02X:%02X:%02X", c.remote_bda[0], c.remote_bda[1],
+               c.remote_bda[2], c.remote_bda[3], c.remote_bda[4], c.remote_bda[5]);
+      memcpy(this->peer_bda_, c.remote_bda, sizeof(esp_bd_addr_t));
+      ESP_LOGI(TAG, "GATTS CONNECT peer=%s conn=%u role=%u — starting encryption (speaker-like)",
+               addr, c.conn_id, c.link_role);
+      // Real speaker initiates SMP as soon as the dial links (Crowley / pair-replacement flow).
+      esp_err_t err = esp_ble_set_encryption(c.remote_bda, ESP_BLE_SEC_ENCRYPT);
+      this->encryption_started_ = (err == ESP_OK);
+      if (err != ESP_OK) {
+        ESP_LOGW(TAG, "esp_ble_set_encryption failed: %s (%d)", esp_err_to_name(err), err);
+      }
+      break;
+    }
+    case ESP_GATTS_READ_EVT: {
+      this->saw_any_att_ = true;
+      ESP_LOGI(TAG, "<<< ATT READ handle=0x%04X conn=%u need_rsp=%u", param->read.handle,
+               param->read.conn_id, param->read.need_rsp);
+      break;
+    }
+    case ESP_GATTS_WRITE_EVT: {
+      this->saw_any_att_ = true;
+      const auto &w = param->write;
+      ESP_LOGI(TAG, "<<< ATT WRITE handle=0x%04X conn=%u len=%u is_prep=%u need_rsp=%u bytes=[%s]",
+               w.handle, w.conn_id, w.len, w.is_prep, w.need_rsp,
+               format_hex_(std::span<const uint8_t>(w.value, w.len)).c_str());
+      if (this->response_cccd_handle_ && w.handle == this->response_cccd_handle_) {
+        ESP_LOGI(TAG, "  (this is response CCCD — dial subscribed for notifies)");
+      } else if (this->command_handle_ && w.handle == this->command_handle_) {
+        ESP_LOGI(TAG, "  (this is command characteristic value)");
+      } else if (this->response_handle_ && w.handle == this->response_handle_) {
+        ESP_LOGI(TAG, "  (this is response characteristic value)");
+      } else if (w.handle == 0x0008 || w.handle == 0x000B || w.handle == 0x0009) {
+        ESP_LOGW(TAG,
+                 "  WRITE to real-speaker handle 0x%04X but our cmd/resp are 0x%04X/0x%04X — "
+                 "dial is using hardcoded handles!",
+                 w.handle, this->command_handle_, this->response_handle_);
+      }
+      break;
+    }
+    case ESP_GATTS_MTU_EVT:
+      ESP_LOGI(TAG, "GATTS MTU conn=%u mtu=%u", param->mtu.conn_id, param->mtu.mtu);
+      break;
+    case ESP_GATTS_CREATE_EVT:
+      ESP_LOGI(TAG, "GATTS CREATE_SVC status=%u svc_handle=0x%04X", param->create.status,
+               param->create.service_handle);
+      break;
+    case ESP_GATTS_ADD_CHAR_EVT: {
+      const auto &a = param->add_char;
+      ESP_LOGI(TAG, "GATTS ADD_CHAR status=%u attr_handle=0x%04X svc=0x%04X uuid_len=%u", a.status,
+               a.attr_handle, a.service_handle, a.char_uuid.len);
+      if (a.status == ESP_GATT_OK) {
+        auto got = esp32_ble::ESPBTUUID::from_uuid(a.char_uuid);
+        if (got == esp32_ble::ESPBTUUID::from_raw(RESPONSE_UUID)) {
+          this->response_handle_ = a.attr_handle;
+          ESP_LOGI(TAG, "  → response value handle 0x%04X (want 0x0008 on real speaker)",
+                   this->response_handle_);
+        } else if (got == esp32_ble::ESPBTUUID::from_raw(COMMAND_UUID)) {
+          this->command_handle_ = a.attr_handle;
+          ESP_LOGI(TAG, "  → command value handle 0x%04X (want 0x000B on real speaker)",
+                   this->command_handle_);
+        }
+      }
+      break;
+    }
+    case ESP_GATTS_ADD_CHAR_DESCR_EVT: {
+      const auto &d = param->add_char_descr;
+      ESP_LOGI(TAG, "GATTS ADD_DESCR status=%u handle=0x%04X svc=0x%04X", d.status, d.attr_handle,
+               d.service_handle);
+      // CCCD is usually the descriptor added right after the response value
+      if (d.status == ESP_GATT_OK && this->response_handle_ != 0 && this->response_cccd_handle_ == 0 &&
+          d.attr_handle > this->response_handle_ &&
+          (this->command_handle_ == 0 || d.attr_handle < this->command_handle_)) {
+        this->response_cccd_handle_ = d.attr_handle;
+        ESP_LOGI(TAG, "  → assuming response CCCD handle 0x%04X", this->response_cccd_handle_);
+      }
+      break;
+    }
+    default: {
+      if (const char *name = gatts_event_name_(event)) {
+        ESP_LOGV(TAG, "GATTS %s (event=%d)", name, static_cast<int>(event));
+      }
+      break;
+    }
+  }
+}
+
+void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
+  switch (event) {
+    case ESP_GAP_BLE_AUTH_CMPL_EVT: {
+      const auto &a = param->ble_security.auth_cmpl;
+      char addr[18];
+      snprintf(addr, sizeof(addr), "%02X:%02X:%02X:%02X:%02X:%02X", a.bd_addr[0], a.bd_addr[1],
+               a.bd_addr[2], a.bd_addr[3], a.bd_addr[4], a.bd_addr[5]);
+      if (a.success) {
+        ESP_LOGI(TAG, "SMP AUTH OK peer=%s type=%u — dial should now CCCD + 0x8405", addr,
+                 a.auth_mode);
+      } else {
+        ESP_LOGW(TAG, "SMP AUTH FAIL peer=%s reason=0x%x — dial will stay silent", addr,
+                 a.fail_reason);
+      }
+      break;
+    }
+    case ESP_GAP_BLE_SEC_REQ_EVT: {
+      char addr[18];
+      const auto &r = param->ble_security.ble_req;
+      snprintf(addr, sizeof(addr), "%02X:%02X:%02X:%02X:%02X:%02X", r.bd_addr[0], r.bd_addr[1],
+               r.bd_addr[2], r.bd_addr[3], r.bd_addr[4], r.bd_addr[5]);
+      ESP_LOGI(TAG, "SMP SEC_REQ from %s (ble_server should accept when pairing_enabled: true)",
+               addr);
+      break;
+    }
+    case ESP_GAP_BLE_KEY_EVT:
+      ESP_LOGI(TAG, "SMP KEY type=%u", param->ble_security.ble_key.key_type);
+      break;
+    default:
+      break;
+  }
 }
 
 void Z407Dial::ensure_advertising_() {
@@ -123,6 +297,8 @@ void Z407Dial::dump_config() {
   ESP_LOGCONFIG(TAG, "  Service UUID: 0xFDC2 (YAML esp32_ble_server)");
   ESP_LOGCONFIG(TAG, "  Command UUID: %s", COMMAND_UUID);
   ESP_LOGCONFIG(TAG, "  Response UUID: %s", RESPONSE_UUID);
+  ESP_LOGCONFIG(TAG, "  Handles: response=0x%04X cccd=0x%04X command=0x%04X",
+                this->response_handle_, this->response_cccd_handle_, this->command_handle_);
   ESP_LOGCONFIG(TAG, "  Advertising hold: %s", YESNO(this->advertising_held_));
 }
 
