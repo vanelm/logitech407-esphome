@@ -41,9 +41,8 @@ logger:
     esp32_ble_server.descriptor: VERBOSE
     esp32_ble_server.service: VERBOSE
     esp32_ble: VERBOSE
-    # Bluedroid stack (CCCD / ATT writes show up here)
+    # Bluedroid stack (CCCD / GATT writes show up here)
     bt_gatt: VERBOSE
-    bt_att: VERBOSE
     bt_smp: VERBOSE
 
 api:

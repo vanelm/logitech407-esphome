@@ -145,10 +145,9 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    # Bluedroid GATT/ATT/SMP traces — shows CCCD/value writes even before our handlers
+    # Bluedroid traces — CCCD/value writes show up under GATT/SMP
     esp32_ble.register_bt_logger(
         esp32_ble.BTLoggers.GATT,
-        esp32_ble.BTLoggers.ATT,
         esp32_ble.BTLoggers.SMP,
         esp32_ble.BTLoggers.GAP,
     )
