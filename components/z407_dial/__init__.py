@@ -14,12 +14,9 @@ finishes SMP and never writes 0x8405.
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import esp32_ble, esp32_ble_server
-from esphome.components.esp32 import (
-    add_src_cmake,
-    idf_private_headers_cmake,
-    idf_private_headers_supported,
-)
+from esphome.components.esp32 import add_src_cmake
 from esphome.const import CONF_ID, CONF_TRIGGER_ID
+from esphome.core import CORE
 from esphome import automation
 
 DEPENDENCIES = ["esp32_ble_server"]
@@ -201,28 +198,30 @@ def _wrap_bluedroid(*symbols: str) -> None:
         cg.add_build_flag(f"-Wl,--undefined=__wrap_{symbol}")
 
 
+_Z407_HANDLES_CMAKE = r"""
+# Give bluedroid_z407_handles.c Bluedroid private includes (ESPHome 2026.11 API)
+idf_component_get_property(esphome_bt_lib bt COMPONENT_LIB)
+set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/z407_dial/bluedroid_z407_handles.c"
+    PROPERTIES
+        INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${esphome_bt_lib},INCLUDE_DIRECTORIES>"
+        COMPILE_DEFINITIONS USE_Z407_DIAL_BLUEDROID_HANDLES
+)
+"""
+
+
 async def to_code(config):
-    # Native ESP-IDF toolchain (HA 2026): linker wraps + CMake patch.
-    # PlatformIO pre-scripts do not run on this path — that is why handles
-    # stayed at 0x002D/0x0030 after the earlier attempt.
-    if idf_private_headers_supported():
-        cg.add_define("USE_Z407_DIAL_BLUEDROID_HANDLES")
+    # Native ESP-IDF toolchain (HA 2026.11): linker wraps + CMake patch.
+    # Do NOT import idf_private_headers_* — those only exist on ESPHome dev > 2026.11.1
+    # and an ImportError becomes "Component not found: z407_dial".
+    add_src_cmake(_BLE_SERVER_PATCH_CMAKE)
+    if getattr(CORE, "using_toolchain_esp_idf", False):
         _wrap_bluedroid(
             "gatt_profile_db_init",
             "gap_attr_db_init",
             "GATTS_CreateService",
         )
-        add_src_cmake(
-            idf_private_headers_cmake(
-                "bt",
-                "z407_dial/bluedroid_z407_handles.c",
-                "USE_Z407_DIAL_BLUEDROID_HANDLES",
-            )
-        )
-        add_src_cmake(_BLE_SERVER_PATCH_CMAKE)
-    else:
-        # Still try to reorder DIS even without private BT headers
-        add_src_cmake(_BLE_SERVER_PATCH_CMAKE)
+        add_src_cmake(_Z407_HANDLES_CMAKE)
 
     # Bluedroid traces — CCCD/value writes show up under GATT/SMP
     esp32_ble.register_bt_logger(
