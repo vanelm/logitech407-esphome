@@ -155,7 +155,10 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
       ESP_LOGI(TAG, "GATTS CONNECT peer=%s conn=%u role=%u — starting encryption (speaker-like)",
                addr, c.conn_id, c.link_role);
       // Real speaker initiates SMP as soon as the dial links (Crowley / pair-replacement flow).
-      esp_err_t err = esp_ble_set_encryption(c.remote_bda, ESP_BLE_SEC_ENCRYPT);
+      // esp_ble_set_encryption takes a non-const esp_bd_addr_t (IDF API quirk).
+      esp_bd_addr_t peer{};
+      memcpy(peer, c.remote_bda, sizeof(esp_bd_addr_t));
+      esp_err_t err = esp_ble_set_encryption(peer, ESP_BLE_SEC_ENCRYPT);
       this->encryption_started_ = (err == ESP_OK);
       if (err != ESP_OK) {
         ESP_LOGW(TAG, "esp_ble_set_encryption failed: %s (%d)", esp_err_to_name(err), err);
