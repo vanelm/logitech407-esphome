@@ -138,6 +138,7 @@ class Z407Controller : public Component, public ble_client::BLEClientNode {
  protected:
   // BLE connection management
   void start_handshake_();
+  void dump_gatt_table_();
   void handle_handshake_response_(const std::vector<uint8_t> &data);
   void handle_command_confirmation_(const std::vector<uint8_t> &data);
   void handle_status_update_(const std::vector<uint8_t> &data);

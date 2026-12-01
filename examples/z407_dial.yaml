@@ -75,15 +75,22 @@ esp32_ble:
   advertising: true
 
 # Match real Z407 advertising: Logitech mfg data + 0xFFC0 + 0xFDC2 (no local name).
-# GATT control stays on 0xFDC2 (128-bit command/response chars) — NOT 0xFFC1/FFC2.
+# Dial connects but may speak on FFC1/FFC2 *or* FDC2 128-bit chars — bind both.
 esp32_ble_server:
   # Company ID 0x01DA (Logitech) LE + payload seen on the real speaker
   manufacturer_data: [0xDA, 0x01, 0x16, 0x03, 0x00, 0x00, 0x00, 0x00]
   services:
-    # Advertised alongside FDC2 on the real unit; stub so the UUID is on air
     - uuid: 0xFFC0
       advertise: true
-      characteristics: []
+      characteristics:
+        - id: z407_ffc2
+          uuid: 0xFFC2
+          read: true
+          notify: true
+        - id: z407_ffc1
+          uuid: 0xFFC1
+          write: true
+          write_no_response: true
     - uuid: 0xFDC2
       advertise: true
       characteristics:
@@ -142,6 +149,9 @@ z407_dial:
   id: dial
   command_characteristic: z407_command
   response_characteristic: z407_response
+  # Same protocol on FFC0 (dial may use this path instead of FDC2 128-bit UUIDs)
+  alt_command_characteristic: z407_ffc1
+  alt_response_characteristic: z407_ffc2
   on_volume_up:
     - homeassistant.action:
         action: media_player.volume_up

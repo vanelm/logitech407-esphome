@@ -51,9 +51,14 @@ void Z407Dial::setup() {
     this->set_state_(DialState::IDLE);
   });
 
-  this->command_char_->on_write([this](auto data, uint16_t conn_id) {
+  auto on_write = [this](auto data, uint16_t conn_id) {
     this->handle_command_write_(std::span<const uint8_t>(data.data(), data.size()), conn_id);
-  });
+  };
+  this->command_char_->on_write(on_write);
+  if (this->alt_command_char_ != nullptr) {
+    ESP_LOGI(TAG, "Also binding FFC0/FFC1 command characteristic");
+    this->alt_command_char_->on_write(on_write);
+  }
 
   this->ensure_advertising_();
 
@@ -130,6 +135,11 @@ void Z407Dial::handle_command_write_(std::span<const uint8_t> data, uint16_t con
       this->notify_response_({0xD4, 0x00, 0x01});
       this->notify_response_({0xD4, 0x00, 0x03});
     });
+    // Dial LED follows CF0x status frames from the speaker after connect
+    this->set_timeout("z407_post_hs_status", 100, [this]() {
+      ESP_LOGI(TAG, "Post-handshake input status CF05 (AUX / purple LED)");
+      this->notify_response_({0xCF, 0x05});
+    });
     this->set_state_(DialState::READY);
     return;
   }
@@ -139,16 +149,23 @@ void Z407Dial::handle_command_write_(std::span<const uint8_t> data, uint16_t con
 }
 
 void Z407Dial::notify_response_(std::initializer_list<uint8_t> bytes) {
-  if (this->response_char_ == nullptr) {
-    ESP_LOGW(TAG, "notify_response_: response characteristic is null");
+  if (this->response_char_ == nullptr && this->alt_response_char_ == nullptr) {
+    ESP_LOGW(TAG, "notify_response_: no response characteristic");
     return;
   }
   std::vector<uint8_t> data(bytes);
   ESP_LOGI(TAG, "NOTIFY response [%s] (%u bytes)",
            format_hex_(std::span<const uint8_t>(data.data(), data.size())).c_str(),
            static_cast<unsigned>(data.size()));
-  this->response_char_->set_value(std::move(data));
-  this->response_char_->notify();
+  // Notify on both FDC2 and FFC0 response chars when present (dial may CCCD either)
+  if (this->response_char_ != nullptr) {
+    this->response_char_->set_value(data);
+    this->response_char_->notify();
+  }
+  if (this->alt_response_char_ != nullptr) {
+    this->alt_response_char_->set_value(std::move(data));
+    this->alt_response_char_->notify();
+  }
 }
 
 void Z407Dial::notify_confirmation_(uint16_t command) {

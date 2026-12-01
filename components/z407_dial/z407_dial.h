@@ -46,6 +46,13 @@ class Z407Dial : public Component {
   void set_response_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
     this->response_char_ = characteristic;
   }
+  // Optional FFC0 path (0xFFC1 write / 0xFFC2 notify) — same protocol bytes as FDC2
+  void set_alt_command_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
+    this->alt_command_char_ = characteristic;
+  }
+  void set_alt_response_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
+    this->alt_response_char_ = characteristic;
+  }
 
   DialState get_state() const { return this->state_; }
   bool is_ready() const { return this->state_ == DialState::READY; }
@@ -119,6 +126,8 @@ class Z407Dial : public Component {
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
   esp32_ble_server::BLECharacteristic *response_char_{nullptr};
+  esp32_ble_server::BLECharacteristic *alt_command_char_{nullptr};
+  esp32_ble_server::BLECharacteristic *alt_response_char_{nullptr};
 
   DialState state_{DialState::IDLE};
   bool advertising_held_{false};

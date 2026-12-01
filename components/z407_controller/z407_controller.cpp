@@ -91,9 +91,32 @@ void Z407Controller::gattc_event_handler(esp_gattc_cb_event_t event,
       break;
     }
     
+    case ESP_GATTC_SEARCH_RES_EVT: {
+      // Log every service the real speaker exposes (for dial-emulator parity)
+      const auto &u = param->search_res.srvc_id.uuid;
+      if (u.len == ESP_UUID_LEN_16) {
+        ESP_LOGI(TAG, "GATT service discovered: 0x%04X start=0x%04X end=0x%04X", u.uuid.uuid16,
+                 param->search_res.start_handle, param->search_res.end_handle);
+      } else if (u.len == ESP_UUID_LEN_32) {
+        ESP_LOGI(TAG, "GATT service discovered: 0x%08X start=0x%04X end=0x%04X", u.uuid.uuid32,
+                 param->search_res.start_handle, param->search_res.end_handle);
+      } else {
+        ESP_LOGI(TAG,
+                 "GATT service discovered: 128-bit "
+                 "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X "
+                 "start=0x%04X end=0x%04X",
+                 u.uuid.uuid128[15], u.uuid.uuid128[14], u.uuid.uuid128[13], u.uuid.uuid128[12],
+                 u.uuid.uuid128[11], u.uuid.uuid128[10], u.uuid.uuid128[9], u.uuid.uuid128[8],
+                 u.uuid.uuid128[7], u.uuid.uuid128[6], u.uuid.uuid128[5], u.uuid.uuid128[4],
+                 u.uuid.uuid128[3], u.uuid.uuid128[2], u.uuid.uuid128[1], u.uuid.uuid128[0],
+                 param->search_res.start_handle, param->search_res.end_handle);
+      }
+      break;
+    }
+
     case ESP_GATTC_SEARCH_CMPL_EVT: {
-      ESP_LOGD(TAG, "Service discovery complete");
-      // Find our characteristics by UUID
+      ESP_LOGI(TAG, "Service discovery complete — dumping GATT table");
+      this->dump_gatt_table_();
       this->start_handshake_();
       break;
     }
@@ -154,6 +177,50 @@ void Z407Controller::gattc_event_handler(esp_gattc_cb_event_t event,
     
     default:
       break;
+  }
+}
+
+void Z407Controller::dump_gatt_table_() {
+  // Probe services we care about for dial advertising/GATT parity
+  static const uint16_t k_probe[] = {0x1800, 0x1801, 0x180A, 0xFFC0, 0xFDC2};
+  for (uint16_t uuid16 : k_probe) {
+    auto *service = this->parent()->get_service(uuid16);
+    if (service == nullptr) {
+      ESP_LOGI(TAG, "GATT 0x%04X: not present", uuid16);
+      continue;
+    }
+    if (!service->parsed)
+      service->parse_characteristics();
+    ESP_LOGI(TAG, "GATT 0x%04X chars=%u (handles 0x%04X-0x%04X)", uuid16,
+             static_cast<unsigned>(service->characteristics.size()), service->start_handle,
+             service->end_handle);
+    for (auto *chr : service->characteristics) {
+      ESP_LOGI(TAG, "  char handle=0x%04X props=0x%02X", chr->handle,
+               static_cast<unsigned>(chr->properties));
+      if (!chr->parsed)
+        chr->parse_descriptors();
+      for (auto *descr : chr->descriptors) {
+        ESP_LOGI(TAG, "    descr handle=0x%04X", descr->handle);
+      }
+    }
+  }
+
+  // Explicit lookups the dial emulator must match
+  auto *ffc0 = this->parent()->get_service(0xFFC0);
+  if (ffc0 != nullptr) {
+    ESP_LOGI(TAG, "Lookup FFC0/FFC1: %s",
+             YESNO(ffc0->get_characteristic(0xFFC1) != nullptr));
+    ESP_LOGI(TAG, "Lookup FFC0/FFC2: %s",
+             YESNO(ffc0->get_characteristic(0xFFC2) != nullptr));
+  }
+  auto *fdc2 = this->parent()->get_service(esp32_ble::ESPBTUUID::from_raw(SERVICE_UUID));
+  if (fdc2 != nullptr) {
+    ESP_LOGI(TAG, "Lookup FDC2/command: %s",
+             YESNO(fdc2->get_characteristic(esp32_ble::ESPBTUUID::from_raw(COMMAND_UUID)) !=
+                   nullptr));
+    ESP_LOGI(TAG, "Lookup FDC2/response: %s",
+             YESNO(fdc2->get_characteristic(esp32_ble::ESPBTUUID::from_raw(RESPONSE_UUID)) !=
+                   nullptr));
   }
 }
 

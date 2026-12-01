@@ -20,6 +20,8 @@ MULTI_CONF = False
 
 CONF_COMMAND_CHARACTERISTIC = "command_characteristic"
 CONF_RESPONSE_CHARACTERISTIC = "response_characteristic"
+CONF_ALT_COMMAND_CHARACTERISTIC = "alt_command_characteristic"
+CONF_ALT_RESPONSE_CHARACTERISTIC = "alt_response_characteristic"
 
 CONF_ON_VOLUME_UP = "on_volume_up"
 CONF_ON_VOLUME_DOWN = "on_volume_down"
@@ -108,6 +110,12 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_RESPONSE_CHARACTERISTIC): cv.use_id(
                 esp32_ble_server.BLECharacteristic
             ),
+            cv.Optional(CONF_ALT_COMMAND_CHARACTERISTIC): cv.use_id(
+                esp32_ble_server.BLECharacteristic
+            ),
+            cv.Optional(CONF_ALT_RESPONSE_CHARACTERISTIC): cv.use_id(
+                esp32_ble_server.BLECharacteristic
+            ),
             cv.Optional(CONF_ON_VOLUME_UP): _automation_schema(Z407VolumeUpTrigger),
             cv.Optional(CONF_ON_VOLUME_DOWN): _automation_schema(Z407VolumeDownTrigger),
             cv.Optional(CONF_ON_PLAY_PAUSE): _automation_schema(Z407PlayPauseTrigger),
@@ -146,6 +154,12 @@ async def to_code(config):
     response_char = await cg.get_variable(config[CONF_RESPONSE_CHARACTERISTIC])
     cg.add(var.set_command_characteristic(command_char))
     cg.add(var.set_response_characteristic(response_char))
+    if CONF_ALT_COMMAND_CHARACTERISTIC in config:
+        alt_cmd = await cg.get_variable(config[CONF_ALT_COMMAND_CHARACTERISTIC])
+        cg.add(var.set_alt_command_characteristic(alt_cmd))
+    if CONF_ALT_RESPONSE_CHARACTERISTIC in config:
+        alt_resp = await cg.get_variable(config[CONF_ALT_RESPONSE_CHARACTERISTIC])
+        cg.add(var.set_alt_response_characteristic(alt_resp))
 
     # Trigger classes live in automation.h (external component include path)
     cg.add_global(
