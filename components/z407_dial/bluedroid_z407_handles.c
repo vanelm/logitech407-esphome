@@ -34,8 +34,8 @@ UINT16 __wrap_GATTS_CreateService(tGATT_IF gatt_if, tBT_UUID *p_svc_uuid, UINT16
                                   UINT16 num_handles, BOOLEAN is_pri) {
   // Always clamp GAP to 5 handles (svc + name + appearance) — stock Bluedroid
   // asks for GAP_MAX_ATTR_NUM and then also adds pref-conn / addr-resolution.
-  if (p_svc_uuid != NULL && p_svc_uuid->len == LEN_UUID_16 &&
-      p_svc_uuid->uu.uuid16 == UUID_SERVCLASS_GAP_SERVER) {
+  // 0x1800 — do not use UUID_SERVCLASS_GAP_SERVER (not in the private headers we get).
+  if (p_svc_uuid != NULL && p_svc_uuid->len == LEN_UUID_16 && p_svc_uuid->uu.uuid16 == 0x1800) {
     esp_rom_printf("[z407_handles] GAP CreateService %u → 5\n", (unsigned) num_handles);
     num_handles = 5;
   }
