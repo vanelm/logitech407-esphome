@@ -5,7 +5,7 @@
 #include "esphome/core/preferences.h"
 #include "esphome/components/ble_client/ble_client.h"
 #include "esphome/components/esp32_ble/ble_uuid.h"
-#include "esphome/components/z407_protocol/z407_protocol.h"
+#include "esphome/components/z407_controller/z407_protocol.h"
 #include <vector>
 #include <string>
 

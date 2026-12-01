@@ -14,7 +14,7 @@ from esphome.const import CONF_ID, CONF_TRIGGER_ID
 from esphome import automation
 
 DEPENDENCIES = ["esp32_ble_server"]
-AUTO_LOAD = ["esp32_ble_server", "z407_protocol"]
+AUTO_LOAD = ["esp32_ble_server"]
 CODEOWNERS = ["@vanelm"]
 MULTI_CONF = False
 

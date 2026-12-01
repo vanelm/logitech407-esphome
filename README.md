@@ -88,9 +88,9 @@ Add to your ESPHome YAML:
 ```yaml
 external_components:
   - source: github://stratus-ss/logitech407-esphome
-    components: [z407_controller, z407_protocol]
+    components: [z407_controller]
   # Optional — dial emulator on a second ESP:
-  # components: [z407_dial, z407_protocol]
+  # components: [z407_dial]
 ```
 
 ### Method 2: Local Component
@@ -101,7 +101,7 @@ external_components:
 ```yaml
 external_components:
   - source: custom_components
-    components: [z407_controller, z407_protocol]
+    components: [z407_controller]
 ```
 
 ## Dial Emulator (smart control)

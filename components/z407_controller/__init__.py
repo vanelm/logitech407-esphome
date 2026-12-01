@@ -23,7 +23,7 @@ CONF_ON_INPUT_CHANGE = "on_input_change"
 
 # Dependencies
 DEPENDENCIES = ["ble_client"]
-AUTO_LOAD = ["z407_protocol"]
+AUTO_LOAD = []
 MULTI_CONF = False
 
 # Create namespace

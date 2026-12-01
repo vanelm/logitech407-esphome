@@ -5,7 +5,7 @@
 #include "esphome/core/log.h"
 #include "esphome/components/esp32_ble_server/ble_server.h"
 #include "esphome/components/esp32_ble_server/ble_characteristic.h"
-#include "esphome/components/z407_protocol/z407_protocol.h"
+#include "esphome/components/z407_dial/z407_protocol.h"
 
 #include <span>
 #include <string>

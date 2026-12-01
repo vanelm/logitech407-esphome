@@ -45,7 +45,7 @@ captive_portal:
 # ========================================
 external_components:
   - source: github://stratus-ss/logitech407-esphome
-    components: [z407_controller, z407_protocol]
+    components: [z407_controller]
     refresh: 0s  # Force refresh to get latest changes
 
 esp32_ble_tracker:
