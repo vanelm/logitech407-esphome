@@ -249,21 +249,30 @@ if(EXISTS "${_z407_adv_payload}")
 endif()
 """
 
-def _wrap_bluedroid(*symbols: str) -> None:
-    for symbol in symbols:
-        cg.add_build_flag(f"-Wl,--wrap={symbol}")
-        cg.add_build_flag(f"-Wl,--undefined=__wrap_{symbol}")
-
-
+# Native IDF only reliably honors -Wl flags via target_link_options on src/
+# (cg.add_build_flag can be dropped or not reach the final link). Put wraps in CMake.
 _Z407_HANDLES_CMAKE = r"""
-# Give bluedroid_z407_handles.c Bluedroid private includes (ESPHome 2026.11 API)
+# z407_dial: Bluedroid private includes + force linker wraps for ATT layout
 idf_component_get_property(esphome_bt_lib bt COMPONENT_LIB)
+set(_z407_handles "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/z407_dial/bluedroid_z407_handles.c")
 set_source_files_properties(
-    "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/z407_dial/bluedroid_z407_handles.c"
+    "${_z407_handles}"
     PROPERTIES
         INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${esphome_bt_lib},INCLUDE_DIRECTORIES>"
         COMPILE_DEFINITIONS USE_Z407_DIAL_BLUEDROID_HANDLES
 )
+# Must be on COMPONENT_LIB — otherwise GAP grows / 0x1801 returns (+3 handle shift).
+target_link_options(${COMPONENT_LIB} INTERFACE
+    "LINKER:--wrap=gatt_profile_db_init"
+    "LINKER:--wrap=gap_attr_db_init"
+    "LINKER:--wrap=GATTS_CreateService"
+    "LINKER:--wrap=GATTS_AddCharacteristic"
+    "LINKER:--undefined=__wrap_gatt_profile_db_init"
+    "LINKER:--undefined=__wrap_gap_attr_db_init"
+    "LINKER:--undefined=__wrap_GATTS_CreateService"
+    "LINKER:--undefined=__wrap_GATTS_AddCharacteristic"
+)
+message(STATUS "z407_dial: Bluedroid handle wraps linked via target_link_options")
 """
 
 
@@ -272,16 +281,17 @@ async def to_code(config):
     # Do NOT import idf_private_headers_* — those only exist on ESPHome dev > 2026.11.1
     # and an ImportError becomes "Component not found: z407_dial".
     add_src_cmake(_BLE_SERVER_PATCH_CMAKE)
-    # Always wrap on ESP-IDF (HA 2026.11 sets using_toolchain_esp_idf; don't rely only on it —
-    # without wraps GAP grows / 0x1801 returns and handles shift +3 → dial ATT goes nowhere).
     if getattr(CORE, "using_toolchain_esp_idf", False) or CORE.is_esp32:
-        _wrap_bluedroid(
+        add_src_cmake(_Z407_HANDLES_CMAKE)
+        # Also keep add_build_flag path for PlatformIO / older generators.
+        for symbol in (
             "gatt_profile_db_init",
             "gap_attr_db_init",
             "GATTS_CreateService",
             "GATTS_AddCharacteristic",
-        )
-        add_src_cmake(_Z407_HANDLES_CMAKE)
+        ):
+            cg.add_build_flag(f"-Wl,--wrap={symbol}")
+            cg.add_build_flag(f"-Wl,--undefined=__wrap_{symbol}")
 
     if CONF_SPOOF_BT_MAC in config:
         mac = config[CONF_SPOOF_BT_MAC]

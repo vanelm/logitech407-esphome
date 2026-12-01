@@ -2,7 +2,10 @@
 //   GAP 0x1800 at 0x0001-0x0005, FDC2 at 0x0006-0x000B (resp=0x0008, cmd=0x000B).
 // Also force response char props to 0x92 (READ|NOTIFY|EXT) like the real unit.
 //
-// Compiled only with Bluedroid private headers (see __init__.py).
+// Compiled with USE_Z407_DIAL_BLUEDROID_HANDLES + Bluedroid private includes
+// (see __init__.py CMake). Linker wraps must come from target_link_options.
+
+#include "esphome/core/defines.h"
 
 #ifdef USE_Z407_DIAL_BLUEDROID_HANDLES
 
