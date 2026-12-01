@@ -114,6 +114,12 @@ void Z407Dial::start_service_if_ready_() {
     if (!this->service_started_) {
       ESP_LOGI(TAG, "Z407 speaker service RUNNING — advertising FDC2");
       this->service_started_ = true;
+      // Periodic reminder while Idle so bring-up logs confirm advertising is alive
+      this->set_interval("z407_adv_wait", 15000, [this]() {
+        if (this->state_ == DialState::IDLE) {
+          ESP_LOGI(TAG, "Still advertising FDC2 — wake/rotate dial (speakers must not advertise)");
+        }
+      });
     }
     return;
   }

@@ -18,7 +18,8 @@ class Z407DialBinarySensor : public binary_sensor::BinarySensor, public Componen
     this->parent_->add_on_state_callback([this](DialState state) {
       this->update_from_parent_(state);
     });
-    this->update_from_parent_(this->parent_->get_state());
+    // Always publish once so HA does not stay Unknown while Idle/Off
+    this->publish_state(this->parent_->is_dial_connected());
   }
 
   void dump_config() override {
@@ -27,10 +28,7 @@ class Z407DialBinarySensor : public binary_sensor::BinarySensor, public Componen
 
  protected:
   void update_from_parent_(DialState state) {
-    bool connected = (state != DialState::IDLE);
-    if (this->state != connected) {
-      this->publish_state(connected);
-    }
+    this->publish_state(state != DialState::IDLE);
   }
 
   Z407Dial *parent_{nullptr};

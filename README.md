@@ -125,8 +125,9 @@ Chimes (`0x8501` / `0x8502` / `0x8503`) expose as `on_sound_1` / `on_sound_2` / 
 
 1. Keep your `z407_controller` ESP connected to the real speakers (so they stop advertising the control service), **or** power the speakers off — otherwise the dial may latch onto the real Z407 instead of the emulator.
 2. Flash [`examples/z407_dial.yaml`](examples/z407_dial.yaml) to a **separate** ESP32; set `media_player` to your entity id.
+   - On **Seeed XIAO ESP32C6**, the example enables the FM8625H RF switch (`GPIO3`/`GPIO14`) and the yellow user LED on `GPIO15` (active-low). The red LED is charge-status only.
 3. In Home Assistant, allow the dial ESP to perform actions (ESPHome device → Configure → Allow device to perform home assistant actions).
-4. Wake the dial (batteries / rotate). Logs should show handshake → `Ready`, and `Z407 Dial Connected` turns on.
+4. Wake the dial (batteries / rotate). Logs should show `Still advertising FDC2`, then handshake → `Ready`, and `Z407 Dial Connected` turns on.
 5. After ~5 minutes idle the dial disconnects; the next gesture reconnects (advertising resumes automatically).
 
 This is **not** a MITM proxy: dial commands go to HA only. Speaker volume still goes through `z407_controller`.
