@@ -45,6 +45,9 @@ secrets.yml
 # Logs
 *.log
 
+# Local debug captures (nRF dumps, dial logs, PDFs)
+.debug/
+
 # Temporary files
 *.tmp
 *.temp

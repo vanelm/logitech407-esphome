@@ -90,22 +90,30 @@ const char *Z407Dial::smp_key_type_to_str_(esp_ble_key_type_t t) {
 }
 
 void Z407Dial::configure_smp_bonding_() {
-  // As peripheral: INIT_KEY = keys we want from the dial (master);
-  // RSP_KEY = keys we distribute to the dial. Real speaker bonds with LTK+IRK.
+  // Dial is BLE 4.1-ish: Legacy Just Works bond only — SC bit breaks older stacks.
+  esp_ble_auth_req_t auth_req = ESP_LE_AUTH_BOND;  // 0x01, no SC / no MITM
+  esp_ble_io_cap_t iocap = ESP_IO_CAP_NONE;
   uint8_t key_size = 16;
+  // Peripheral: INIT = keys we want from dial; RSP = keys we give. ENC|ID first;
+  // if still silent after KEY_EVT, try ENC-only (static-random dial may skip IRK).
   uint8_t init_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
   uint8_t rsp_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
-  esp_err_t err = esp_ble_gap_set_security_param(ESP_BLE_SM_MAX_KEY_SIZE, &key_size, sizeof(key_size));
-  if (err != ESP_OK)
-    ESP_LOGW(TAG, "SM_MAX_KEY_SIZE failed: %s", esp_err_to_name(err));
-  err = esp_ble_gap_set_security_param(ESP_BLE_SM_SET_INIT_KEY, &init_key, sizeof(init_key));
-  if (err != ESP_OK)
-    ESP_LOGW(TAG, "SM_SET_INIT_KEY failed: %s", esp_err_to_name(err));
-  err = esp_ble_gap_set_security_param(ESP_BLE_SM_SET_RSP_KEY, &rsp_key, sizeof(rsp_key));
-  if (err != ESP_OK)
-    ESP_LOGW(TAG, "SM_SET_RSP_KEY failed: %s", esp_err_to_name(err));
-  else
-    ESP_LOGI(TAG, "SMP key dist: want ENC|ID from dial, give ENC|ID to dial");
+  uint8_t auth_option = ESP_BLE_ONLY_ACCEPT_SPECIFIED_AUTH_DISABLE;
+  uint8_t oob_support = ESP_BLE_OOB_DISABLE;
+
+  auto setp = [](esp_ble_sm_param_t p, void *v, size_t n, const char *name) {
+    esp_err_t err = esp_ble_gap_set_security_param(p, v, n);
+    if (err != ESP_OK)
+      ESP_LOGW(TAG, "SM %s failed: %s", name, esp_err_to_name(err));
+  };
+  setp(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth_req, sizeof(auth_req), "AUTHEN_REQ");
+  setp(ESP_BLE_SM_IOCAP_MODE, &iocap, sizeof(iocap), "IOCAP");
+  setp(ESP_BLE_SM_MAX_KEY_SIZE, &key_size, sizeof(key_size), "MAX_KEY_SIZE");
+  setp(ESP_BLE_SM_SET_INIT_KEY, &init_key, sizeof(init_key), "INIT_KEY");
+  setp(ESP_BLE_SM_SET_RSP_KEY, &rsp_key, sizeof(rsp_key), "RSP_KEY");
+  setp(ESP_BLE_SM_ONLY_ACCEPT_SPECIFIED_SEC_AUTH, &auth_option, sizeof(auth_option), "ACCEPT_AUTH");
+  setp(ESP_BLE_SM_OOB_SUPPORT, &oob_support, sizeof(oob_support), "OOB");
+  ESP_LOGI(TAG, "SMP: legacy BOND + Just Works, key dist ENC|ID both ways");
 }
 
 void Z407Dial::clear_all_bonds_() {
@@ -358,10 +366,31 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
                    "AUTH without KEY_EVT — encrypt-only (old LTK?), no IRK/LTK distribution. "
                    "Dial may stay mute; clear dial bond + re-pair.");
         }
+        // Nudge dial out of post-SMP stall: many BLE 4.1 clients wait for an
+        // L2CAP Connection Parameter Update before starting ATT (CCCD / 0x8405).
+        esp_ble_conn_update_params_t cp{};
+        memcpy(cp.bda, a.bd_addr, sizeof(esp_bd_addr_t));
+        cp.min_int = 0x10;  // 20 ms
+        cp.max_int = 0x20;  // 40 ms
+        cp.latency = 0;
+        cp.timeout = 400;  // 4 s
+        esp_err_t err = esp_ble_gap_update_conn_params(&cp);
+        if (err != ESP_OK) {
+          ESP_LOGW(TAG, "esp_ble_gap_update_conn_params failed: %s", esp_err_to_name(err));
+        } else {
+          ESP_LOGI(TAG, "Sent L2CAP conn_params update after AUTH (expect UPDATE_CONN_PARAMS)");
+        }
       } else {
         ESP_LOGW(TAG, "SMP AUTH FAIL peer=%s reason=0x%x — dial will stay silent", addr,
                  a.fail_reason);
       }
+      break;
+    }
+    case ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT: {
+      const auto &p = param->update_conn_params;
+      ESP_LOGI(TAG,
+               "CONN PARAMS UPDATED: status=%d min=%d max=%d conn_int=%d latency=%d timeout=%d",
+               p.status, p.min_int, p.max_int, p.conn_int, p.latency, p.timeout);
       break;
     }
     case ESP_GAP_BLE_SEC_REQ_EVT: {
