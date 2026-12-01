@@ -132,7 +132,10 @@ class Z407Dial : public Component {
   void set_state_(DialState state);
   void ensure_advertising_();
   void strip_device_information_service_();
+  void configure_smp_bonding_();
+  void clear_all_bonds_();
   static std::string format_hex_(std::span<const uint8_t> data);
+  static const char *smp_key_type_to_str_(esp_ble_key_type_t t);
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
   esp32_ble_server::BLECharacteristic *response_char_{nullptr};
@@ -146,6 +149,7 @@ class Z407Dial : public Component {
   bool saw_any_att_{false};
   bool encryption_started_{false};
   bool dis_stripped_{false};
+  uint8_t smp_keys_this_link_{0};
   uint16_t response_handle_{0};
   uint16_t command_handle_{0};
   uint16_t response_cccd_handle_{0};

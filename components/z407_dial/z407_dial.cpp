@@ -64,6 +64,74 @@ std::string Z407Dial::format_hex_(std::span<const uint8_t> data) {
   return out;
 }
 
+const char *Z407Dial::smp_key_type_to_str_(esp_ble_key_type_t t) {
+  switch (t) {
+    case ESP_LE_KEY_NONE:
+      return "NONE";
+    case ESP_LE_KEY_PENC:
+      return "PENC (peer LTK)";
+    case ESP_LE_KEY_PID:
+      return "PID (peer IRK)";
+    case ESP_LE_KEY_PCSRK:
+      return "PCSRK";
+    case ESP_LE_KEY_PLK:
+      return "PLK";
+    case ESP_LE_KEY_LLK:
+      return "LLK";
+    case ESP_LE_KEY_LENC:
+      return "LENC (local LTK)";
+    case ESP_LE_KEY_LID:
+      return "LID (local IRK)";
+    case ESP_LE_KEY_LCSRK:
+      return "LCSRK";
+    default:
+      return "UNKNOWN";
+  }
+}
+
+void Z407Dial::configure_smp_bonding_() {
+  // As peripheral: INIT_KEY = keys we want from the dial (master);
+  // RSP_KEY = keys we distribute to the dial. Real speaker bonds with LTK+IRK.
+  uint8_t key_size = 16;
+  uint8_t init_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+  uint8_t rsp_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+  esp_err_t err = esp_ble_gap_set_security_param(ESP_BLE_SM_MAX_KEY_SIZE, &key_size, sizeof(key_size));
+  if (err != ESP_OK)
+    ESP_LOGW(TAG, "SM_MAX_KEY_SIZE failed: %s", esp_err_to_name(err));
+  err = esp_ble_gap_set_security_param(ESP_BLE_SM_SET_INIT_KEY, &init_key, sizeof(init_key));
+  if (err != ESP_OK)
+    ESP_LOGW(TAG, "SM_SET_INIT_KEY failed: %s", esp_err_to_name(err));
+  err = esp_ble_gap_set_security_param(ESP_BLE_SM_SET_RSP_KEY, &rsp_key, sizeof(rsp_key));
+  if (err != ESP_OK)
+    ESP_LOGW(TAG, "SM_SET_RSP_KEY failed: %s", esp_err_to_name(err));
+  else
+    ESP_LOGI(TAG, "SMP key dist: want ENC|ID from dial, give ENC|ID to dial");
+}
+
+void Z407Dial::clear_all_bonds_() {
+  int n = esp_ble_get_bond_device_num();
+  if (n <= 0) {
+    ESP_LOGI(TAG, "No BLE bonds stored — next dial link will full-pair (expect KEY_EVT)");
+    return;
+  }
+  esp_ble_bond_dev_t *list = new esp_ble_bond_dev_t[n];
+  int got = n;
+  esp_err_t err = esp_ble_get_bond_device_list(&got, list);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "esp_ble_get_bond_device_list failed: %s", esp_err_to_name(err));
+    delete[] list;
+    return;
+  }
+  for (int i = 0; i < got; i++) {
+    char addr[18];
+    snprintf(addr, sizeof(addr), "%02X:%02X:%02X:%02X:%02X:%02X", list[i].bd_addr[0], list[i].bd_addr[1],
+             list[i].bd_addr[2], list[i].bd_addr[3], list[i].bd_addr[4], list[i].bd_addr[5]);
+    err = esp_ble_remove_bond_device(list[i].bd_addr);
+    ESP_LOGI(TAG, "Cleared bond %s → %s (force full SMP + key exchange)", addr, esp_err_to_name(err));
+  }
+  delete[] list;
+}
+
 void Z407Dial::setup() {
   ESP_LOGCONFIG(TAG, "Setting up Z407 Dial emulator...");
 
@@ -78,6 +146,11 @@ void Z407Dial::setup() {
     return;
   }
 
+  this->configure_smp_bonding_();
+  // Stale LTK (encrypt-only, no KEY_EVT) leaves the dial mute — wipe bonds each boot
+  // so the next connect does a real Pairing Feature Exchange + key distribution.
+  this->clear_all_bonds_();
+
   esp32_ble_server::global_ble_server->on_connect([this](uint16_t conn_id) {
     ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — expect: encrypt → CCCD → WRITE 84 05",
              static_cast<unsigned>(conn_id));
@@ -88,9 +161,9 @@ void Z407Dial::setup() {
     this->saw_command_write_ = false;
     this->saw_any_att_ = false;
     this->encryption_started_ = false;
+    this->smp_keys_this_link_ = 0;
     this->set_state_(DialState::CONNECTED);
   });
-
   esp32_ble_server::global_ble_server->on_disconnect([this](uint16_t conn_id) {
     ESP_LOGI(TAG,
              "Dial DISCONNECTED (conn_id=%u) saw_att=%s saw_command_write=%s enc_started=%s — "
@@ -184,10 +257,10 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
       ESP_LOGI(TAG, "GATTS CONNECT peer=%s conn=%u role=%u — starting encryption (speaker-like)",
                addr, c.conn_id, c.link_role);
       // Real speaker initiates SMP as soon as the dial links (Crowley / pair-replacement flow).
-      // esp_ble_set_encryption takes a non-const esp_bd_addr_t (IDF API quirk).
+      // NO_MITM → Just Works bonding with auth_req bond (dial has no display/keyboard).
       esp_bd_addr_t peer{};
       memcpy(peer, c.remote_bda, sizeof(esp_bd_addr_t));
-      esp_err_t err = esp_ble_set_encryption(peer, ESP_BLE_SEC_ENCRYPT);
+      esp_err_t err = esp_ble_set_encryption(peer, ESP_BLE_SEC_ENCRYPT_NO_MITM);
       this->encryption_started_ = (err == ESP_OK);
       if (err != ESP_OK) {
         ESP_LOGW(TAG, "esp_ble_set_encryption failed: %s (%d)", esp_err_to_name(err), err);
@@ -275,8 +348,16 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
       snprintf(addr, sizeof(addr), "%02X:%02X:%02X:%02X:%02X:%02X", a.bd_addr[0], a.bd_addr[1],
                a.bd_addr[2], a.bd_addr[3], a.bd_addr[4], a.bd_addr[5]);
       if (a.success) {
-        ESP_LOGI(TAG, "SMP AUTH OK peer=%s type=%u — dial should now CCCD + 0x8405", addr,
-                 a.auth_mode);
+        ESP_LOGI(TAG,
+                 "SMP AUTH OK peer=%s addr_type=%u auth_mode=0x%02X key_present=%u key_type=0x%02X "
+                 "keys_exchanged=%u — dial should now CCCD + 0x8405",
+                 addr, a.addr_type, a.auth_mode, a.key_present, a.key_type,
+                 this->smp_keys_this_link_);
+        if (this->smp_keys_this_link_ == 0) {
+          ESP_LOGW(TAG,
+                   "AUTH without KEY_EVT — encrypt-only (old LTK?), no IRK/LTK distribution. "
+                   "Dial may stay mute; clear dial bond + re-pair.");
+        }
       } else {
         ESP_LOGW(TAG, "SMP AUTH FAIL peer=%s reason=0x%x — dial will stay silent", addr,
                  a.fail_reason);
@@ -292,9 +373,13 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
                addr);
       break;
     }
-    case ESP_GAP_BLE_KEY_EVT:
-      ESP_LOGI(TAG, "SMP KEY type=%u", param->ble_security.ble_key.key_type);
+    case ESP_GAP_BLE_KEY_EVT: {
+      const auto kt = param->ble_security.ble_key.key_type;
+      this->smp_keys_this_link_++;
+      ESP_LOGI(TAG, "SMP KEY_EVT #%u type=%s (0x%02X) — bonding key distribution in progress",
+               this->smp_keys_this_link_, smp_key_type_to_str_(kt), kt);
       break;
+    }
     default:
       break;
   }
