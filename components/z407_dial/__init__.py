@@ -310,27 +310,37 @@ else()
   message(WARNING "z407_dial: gatt_attr.c not found at ${_z407_gatt_attr}")
 endif()
 
-# --- Patch gap_ble.c: only Device Name + Appearance (5 handles), fix start hdls ---
+# --- Patch gap_ble.c: Device Name + PPCP only (real speaker), fix start hdls ---
 set(_z407_gap_ble "${_z407_bt_dir}/host/bluedroid/stack/gap/gap_ble.c")
 if(EXISTS "${_z407_gap_ble}")
   file(READ "${_z407_gap_ble}" _z407_gb)
-  if(_z407_gb MATCHES "z407_dial: GAP 5 handles")
-    message(STATUS "z407_dial: gap_ble.c already patched (GAP 1-5)")
+  if(_z407_gb MATCHES "z407_dial: skip GATT_UUID_GAP_ICON" AND _z407_gb MATCHES "app_start_hdl = 6")
+    message(STATUS "z407_dial: gap_ble.c already patched (GAP Name+PPCP)")
   else()
+    # CreateService → 5 handles + fixed start hdls (also upgrades older appearance-only patch).
     string(REPLACE
       "service_handle = GATTS_CreateService (gap_cb.gatt_if, &uuid, 0, GAP_MAX_ATTR_NUM, TRUE);"
-      "/* z407_dial: GAP 5 handles (svc+name+appearance) like real speaker */\n    gatt_cb.hdl_cfg.gatt_start_hdl = 50;\n    gatt_cb.hdl_cfg.gap_start_hdl = 1;\n    gatt_cb.hdl_cfg.app_start_hdl = 6;\n    service_handle = GATTS_CreateService (gap_cb.gatt_if, &uuid, 0, 5, TRUE);"
+      "/* z407_dial: GAP Name+PPCP (5 handles: svc+name+ppcp) like real speaker */\n    gatt_cb.hdl_cfg.gatt_start_hdl = 50;\n    gatt_cb.hdl_cfg.gap_start_hdl = 1;\n    gatt_cb.hdl_cfg.app_start_hdl = 6;\n    service_handle = GATTS_CreateService (gap_cb.gatt_if, &uuid, 0, 5, TRUE);"
       _z407_gb "${_z407_gb}")
-    # Drop PPCP + Central Address Resolution (extra +2 chars → +4 handles).
+    string(REPLACE
+      "/* z407_dial: GAP 5 handles (svc+name+appearance) like real speaker */"
+      "/* z407_dial: GAP Name+PPCP (5 handles: svc+name+ppcp) like real speaker */"
+      _z407_gb "${_z407_gb}")
+    # Drop Appearance (Icon) — real Z407 has PPCP at @5, not Appearance.
+    string(REGEX REPLACE
+      "/\\*[ \t]*add Icon characteristic[^*]*\\*/[ \t\n]*uuid\\.uu\\.uuid16 = p_db_attr->uuid = GATT_UUID_GAP_ICON;[ \t\n]*p_db_attr->handle = GATTS_AddCharacteristic\\(service_handle, &uuid,[ \t\n]*#if[^#]*#endif[ \t\n]*NULL, NULL\\);[ \t\n]*p_db_attr \\+\\+;"
+      "/* z407_dial: skip GATT_UUID_GAP_ICON (Appearance) */"
+      _z407_gb "${_z407_gb}")
+    # Drop Central Address Resolution.
     string(REGEX REPLACE
       "/\\*[ \t]*add Central address resolution Characteristic[^*]*\\*/[ \t\n]*uuid\\.len = LEN_UUID_16;[ \t\n]*uuid\\.uu\\.uuid16 = p_db_attr->uuid = GATT_UUID_GAP_CENTRAL_ADDR_RESOL;[ \t\n]*p_db_attr->handle = GATTS_AddCharacteristic\\(service_handle, &uuid,[ \t\n]*GATT_PERM_READ, GATT_CHAR_PROP_BIT_READ,[ \t\n]*NULL, NULL\\);[ \t\n]*p_db_attr->attr_value\\.addr_resolution = 0;[ \t\n]*p_db_attr\\+\\+;"
       "/* z407_dial: skip GATT_UUID_GAP_CENTRAL_ADDR_RESOL */"
       _z407_gb "${_z407_gb}")
-    if(_z407_gb MATCHES "z407_dial: GAP 5 handles")
-      file(WRITE "${_z407_gap_ble}" "${_z407_gb}")
-      message(STATUS "z407_dial: patched gap_ble.c → GAP 1-5, app@6")
+    file(WRITE "${_z407_gap_ble}" "${_z407_gb}")
+    if(_z407_gb MATCHES "z407_dial: skip GATT_UUID_GAP_ICON")
+      message(STATUS "z407_dial: patched gap_ble.c → GAP Name+PPCP @1-5, app@6")
     else()
-      message(WARNING "z407_dial: gap_ble.c CreateService patch failed")
+      message(WARNING "z407_dial: gap_ble.c Icon strip failed — linker wrap must skip Appearance")
     endif()
   endif()
 else()

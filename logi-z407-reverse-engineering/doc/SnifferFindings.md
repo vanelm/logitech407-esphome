@@ -23,7 +23,7 @@ Primary services only (`Read By Group Type` → Attribute Not Found from `0x000C
 
 | Handles | UUID | Role |
 |---------|------|------|
-| `0x0001`–`0x0005` | `0x1800` GAP | Device Name `@3`, PPCP `@5` |
+| `0x0001`–`0x0005` | `0x1800` GAP | Device Name `@3` (UUID `0x2A00`), PPCP `@5` (UUID `0x2A04`) — **no** Appearance |
 | `0x0006`–`0x000B` | `0xFDC2` | Control service |
 
 No `0x1801` (GATT), no `0x180A` (DIS) in the table the dial sees.

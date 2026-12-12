@@ -59,10 +59,11 @@ void __wrap_gap_attr_db_init(void) {
 UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uuid, tGATT_PERM perm,
                                       tGATT_CHAR_PROP property, tGATT_ATTR_VAL *attr_val,
                                       tGATTS_ATTR_CONTROL *control) {
-  // During GAP init only keep Device Name + Appearance (real speaker GAP is 1-5).
+  // Real speaker GAP 1–5 (nRF): Device Name @3 + PPCP @5 — NOT Appearance.
+  // Stock Bluedroid wants Name+Icon(+PPCP)+CentralAddrResol; keep Name+PPCP only.
   if (z407_gap5_ && p_char_uuid != NULL && p_char_uuid->len == LEN_UUID_16) {
     UINT16 u = p_char_uuid->uu.uuid16;
-    if (u != GATT_UUID_GAP_DEVICE_NAME && u != GATT_UUID_GAP_ICON) {
+    if (u != GATT_UUID_GAP_DEVICE_NAME && u != GATT_UUID_GAP_PREF_CONN_PARAM) {
       esp_rom_printf("[z407_handles] skip GAP char uuid=0x%04x\n", (unsigned) u);
       return 0;
     }
