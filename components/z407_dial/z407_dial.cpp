@@ -80,10 +80,28 @@ void Z407Dial::setup() {
     return;
   }
 
-  // Real speaker: open ATT only (no SMP). Do not configure bonding or clear bonds.
+  // Real speaker: open ATT only. Drop any leftover bonds from earlier SMP experiments
+  // (encrypted writes look "malformed" in the sniffer and never hit our handlers).
+  {
+    esp_ble_auth_req_t auth = ESP_LE_AUTH_NO_BOND;
+    esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth, sizeof(auth));
+    int n = esp_ble_get_bond_device_num();
+    if (n > 0) {
+      esp_ble_bond_dev_t list[16];
+      int out = n > 16 ? 16 : n;
+      if (esp_ble_get_bond_device_list(&out, list) == ESP_OK) {
+        for (int i = 0; i < out; i++) {
+          esp_ble_remove_bond_device(list[i].bd_addr);
+          ESP_LOGW(TAG, "Removed leftover BLE bond %02X:%02X:%02X:%02X:%02X:%02X",
+                   list[i].bd_addr[0], list[i].bd_addr[1], list[i].bd_addr[2], list[i].bd_addr[3],
+                   list[i].bd_addr[4], list[i].bd_addr[5]);
+        }
+      }
+    }
+  }
 
   esp32_ble_server::global_ble_server->on_connect([this](uint16_t conn_id) {
-    ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — expect open ATT: CCCD → WRITE 84 05 (no SMP)",
+    ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — waiting for CCCD@9 then WRITE 84 05 (open ATT)",
              static_cast<unsigned>(conn_id));
     ESP_LOGI(TAG,
              "  Our handles so far: response=0x%04X cccd=0x%04X command=0x%04X "
@@ -155,10 +173,11 @@ void Z407Dial::setup() {
                  this->response_handle_, this->command_handle_);
       } else {
         ESP_LOGW(TAG,
-                 "Connected but silent — att=%s dis_stripped=%s (need CCCD + 0x8405). "
-                 "handles resp=0x%04X cmd=0x%04X",
-                 YESNO(this->saw_any_att_), YESNO(this->dis_stripped_), this->response_handle_,
-                 this->command_handle_);
+                 "Still waiting: discovery may already be done on-air; need plaintext "
+                 "CCCD write @0x%04X then cmd 0x8405 @0x%04X (att_app=%s). "
+                 "If sniffer shows Malformed Write — factory-reset the dial (clear bond).",
+                 this->response_cccd_handle_ ? this->response_cccd_handle_ : 0x0009,
+                 this->command_handle_, YESNO(this->saw_any_att_));
       }
     } else if (this->state_ == DialState::HANDSHAKING) {
       ESP_LOGI(TAG, "Handshaking… (waiting for 0x8400 or finishing notifies)");
@@ -203,9 +222,11 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
       snprintf(addr, sizeof(addr), "%02X:%02X:%02X:%02X:%02X:%02X", c.remote_bda[0], c.remote_bda[1],
                c.remote_bda[2], c.remote_bda[3], c.remote_bda[4], c.remote_bda[5]);
       memcpy(this->peer_bda_, c.remote_bda, sizeof(esp_bd_addr_t));
-      // Sniffer: real speaker never starts SMP / LL_ENC — dial does open ATT immediately.
-      ESP_LOGI(TAG, "GATTS CONNECT peer=%s conn=%u role=%u — open ATT (no esp_ble_set_encryption)",
-               addr, c.conn_id, c.link_role);
+      // If dial still has a bond from older SMP builds, kill it so ATT stays plaintext.
+      esp_err_t bond_err = esp_ble_remove_bond_device(this->peer_bda_);
+      ESP_LOGI(TAG,
+               "GATTS CONNECT peer=%s conn=%u role=%u — open ATT (remove_bond=%s)", addr, c.conn_id,
+               c.link_role, esp_err_to_name(bond_err));
       break;
     }
     case ESP_GATTS_READ_EVT: {
@@ -348,11 +369,15 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
       break;
     }
     case ESP_GAP_BLE_SEC_REQ_EVT:
+      ESP_LOGW(TAG, "Dial sent SEC_REQ — rejecting (stock path is open ATT, no SMP)");
+      esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, false);
+      break;
     case ESP_GAP_BLE_AUTH_CMPL_EVT:
+      ESP_LOGW(TAG, "AUTH_CMPL success=%u — stock dial should not encrypt",
+               param->ble_security.auth_cmpl.success);
+      break;
     case ESP_GAP_BLE_KEY_EVT:
-      // Real dial↔speaker has no SMP. Log unexpected security traffic if a peer asks.
-      ESP_LOGW(TAG, "Unexpected BLE security GAP event %d (stock path is open ATT)",
-               static_cast<int>(event));
+      ESP_LOGW(TAG, "BLE_KEY evt — unexpected on open-ATT path");
       break;
     default:
       break;
