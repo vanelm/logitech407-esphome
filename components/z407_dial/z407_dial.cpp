@@ -134,7 +134,10 @@ void Z407Dial::setup() {
   this->set_interval("z407_adv_wait", 15000, [this]() {
     if (this->state_ == DialState::IDLE) {
       this->ensure_advertising_();
-      ESP_LOGI(TAG, "Waiting for dial — ADV should show FFC0+FDC2 + Logitech 0x01DA (no name)");
+      ESP_LOGI(TAG,
+               "Waiting for dial — ADV FFC0+FDC2+0x01DA; rand_addr=%s pending=%s held=%s",
+               YESNO(this->rand_addr_applied_), YESNO(this->rand_addr_pending_),
+               YESNO(this->advertising_held_));
     }
   });
   // While connected but silent, remind what we are waiting for
@@ -266,18 +269,16 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     case ESP_GAP_BLE_SET_STATIC_RAND_ADDR_EVT: {
 #ifdef USE_Z407_SPOOF_BT_MAC
       const esp_bt_status_t st = param->set_rand_addr_cmpl.status;
-      this->rand_addr_pending_ = false;
-      if (st == ESP_BT_STATUS_SUCCESS) {
+      ESP_LOGI(TAG, "SET_STATIC_RAND_ADDR status=%d", static_cast<int>(st));
+      if (st == ESP_BT_STATUS_SUCCESS && !this->rand_addr_applied_) {
         this->rand_addr_applied_ = true;
+        this->rand_addr_pending_ = false;
+        this->cancel_timeout("z407_adv_after_rand");
         ESP_LOGI(TAG, "SET_STATIC_RAND_ADDR OK — starting ADV as static random");
         this->ensure_advertising_();
-      } else {
-        ESP_LOGW(TAG, "SET_STATIC_RAND_ADDR failed status=%d — retrying once", static_cast<int>(st));
-        // One delayed retry after ADV has had time to stop
-        this->set_timeout("z407_rand_retry", 200, [this]() {
-          this->rand_addr_pending_ = false;
-          this->apply_static_random_addr_();
-        });
+      } else if (st != ESP_BT_STATUS_SUCCESS) {
+        this->rand_addr_pending_ = false;
+        this->set_timeout("z407_rand_retry", 300, [this]() { this->apply_static_random_addr_(); });
       }
 #endif
       break;
@@ -286,6 +287,7 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
 #ifdef USE_Z407_SPOOF_BT_MAC
       if (this->rand_addr_pending_ && !this->rand_addr_applied_) {
         ESP_LOGI(TAG, "ADV_STOP_COMPLETE — setting static random addr");
+        this->cancel_timeout("z407_rand_after_stop");
         this->request_set_rand_addr_();
       }
 #endif
@@ -319,15 +321,21 @@ void Z407Dial::request_set_rand_addr_() {
       Z407_SPOOF_BT_MAC_3, Z407_SPOOF_BT_MAC_4, Z407_SPOOF_BT_MAC_5,
   };
   esp_err_t err = esp_ble_gap_set_rand_addr(addr);
+  ESP_LOGI(TAG, "esp_ble_gap_set_rand_addr %02X:%02X:%02X:%02X:%02X:%02X → %s", addr[0], addr[1],
+           addr[2], addr[3], addr[4], addr[5], esp_err_to_name(err));
   if (err != ESP_OK) {
-    ESP_LOGW(TAG, "esp_ble_gap_set_rand_addr failed: %s", esp_err_to_name(err));
     this->rand_addr_pending_ = false;
     return;
   }
-  ESP_LOGI(TAG,
-           "esp_ble_gap_set_rand_addr %02X:%02X:%02X:%02X:%02X:%02X — waiting "
-           "SET_STATIC_RAND_ADDR",
-           addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+  // Don't rely only on GAP event 19 (ESPHome may ignore it) — start ADV shortly after.
+  this->set_timeout("z407_adv_after_rand", 200, [this]() {
+    if (this->rand_addr_applied_)
+      return;
+    this->rand_addr_applied_ = true;
+    this->rand_addr_pending_ = false;
+    ESP_LOGI(TAG, "Assuming static random addr applied — starting ADV");
+    this->ensure_advertising_();
+  });
 #endif
 }
 
@@ -336,17 +344,22 @@ void Z407Dial::apply_static_random_addr_() {
   this->rand_addr_applied_ = true;
   return;
 #else
-  if (this->rand_addr_applied_ || this->rand_addr_pending_)
+  if (this->rand_addr_applied_)
     return;
+  // Allow retry if a previous attempt got stuck pending with ADV down.
+  if (this->rand_addr_pending_) {
+    ESP_LOGW(TAG, "Static random addr still pending — retrying stop/set");
+    this->rand_addr_pending_ = false;
+  }
 
   // BTM rejects set_rand_addr while advertising ("can't set randaddress") — stop first.
   this->rand_addr_pending_ = true;
   this->advertising_held_ = false;
   esp_err_t stop_err = esp_ble_gap_stop_advertising();
   ESP_LOGI(TAG, "Stopping ADV before static random addr (stop=%s)", esp_err_to_name(stop_err));
-  // ADV_STOP_COMPLETE will call request_set_rand_addr_; also defer in case stop is a no-op.
-  this->set_timeout("z407_rand_after_stop", 100, [this]() {
-    if (!this->rand_addr_applied_ && this->rand_addr_pending_)
+  // ADV_STOP_COMPLETE may call request_set_rand_addr_; deferred call covers no-op stop.
+  this->set_timeout("z407_rand_after_stop", 150, [this]() {
+    if (!this->rand_addr_applied_)
       this->request_set_rand_addr_();
   });
 #endif
@@ -359,7 +372,7 @@ void Z407Dial::ensure_advertising_() {
 #ifdef USE_Z407_SPOOF_BT_MAC
   if (!this->rand_addr_applied_) {
     this->apply_static_random_addr_();
-    return;  // resume from ESP_GAP_BLE_SET_STATIC_RAND_ADDR_EVT
+    return;  // resume after set_rand_addr (+ timeout / GAP event)
   }
 #endif
 
