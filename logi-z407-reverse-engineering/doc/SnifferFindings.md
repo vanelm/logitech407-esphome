@@ -52,9 +52,10 @@ Earlier CONNECT_IND attempts in the same pcap had no ATT (aborted pairing tries)
 
 1. Advertise like the speaker (Logitech mfg `0x01DA`, UUID list `FFC0`+`FDC2`, flags `0x0A`, no Complete Local Name).
 2. Spoof BT MAC near the real speaker (`…:8F:0F` is fine if the real unit is off / not advertising).
-3. Expose GAP `1–5` + FDC2 `6–B` (resp `8`, CCCD `9`, cmd `B`).
-4. **Do not** enable SMP / bonding / `esp_ble_set_encryption`.
-5. Answer CCCD + `8405`/`8400` as above (`D40501`, then `D40002`).
+3. Address type must be **static random** (sniffer shows `random`), not `public` — dial ignores public ADV with a random-looking MAC.
+4. Expose GAP `1–5` + FDC2 `6–B` (resp `8`, CCCD `9`, cmd `B`).
+5. **Do not** enable SMP / bonding / `esp_ble_set_encryption`.
+6. Answer CCCD + `8405`/`8400` as above (`D40501`, then `D40002`).
 
 ## Tooling notes
 

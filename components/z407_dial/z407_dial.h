@@ -132,6 +132,7 @@ class Z407Dial : public Component {
   void set_state_(DialState state);
   void ensure_advertising_();
   void strip_device_information_service_();
+  void apply_static_random_addr_();
   static std::string format_hex_(std::span<const uint8_t> data);
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};

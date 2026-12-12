@@ -7,6 +7,8 @@
 #include <cstring>
 #include <string>
 
+#include <esp_gap_ble_api.h>
+
 #ifdef USE_Z407_SPOOF_BT_MAC
 #include "esp_mac.h"
 #endif
@@ -79,6 +81,8 @@ void Z407Dial::setup() {
   }
 
   // Real speaker: open ATT only (no SMP). Do not configure bonding or clear bonds.
+  // Spoof MAC must be a static-random identity (sniffer: "random"), not public.
+  this->apply_static_random_addr_();
 
   esp32_ble_server::global_ble_server->on_connect([this](uint16_t conn_id) {
     ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — expect open ATT: CCCD → WRITE 84 05 (no SMP)",
@@ -278,9 +282,33 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   }
 }
 
+void Z407Dial::apply_static_random_addr_() {
+#ifdef USE_Z407_SPOOF_BT_MAC
+  // D3:81:… has top two bits 11 → valid static random. Must set before ADV with
+  // BLE_ADDR_TYPE_RANDOM (CMake-patches ble_advertising.cpp when spoof is on).
+  esp_bd_addr_t addr = {
+      Z407_SPOOF_BT_MAC_0, Z407_SPOOF_BT_MAC_1, Z407_SPOOF_BT_MAC_2,
+      Z407_SPOOF_BT_MAC_3, Z407_SPOOF_BT_MAC_4, Z407_SPOOF_BT_MAC_5,
+  };
+  esp_err_t err = esp_ble_gap_set_rand_addr(addr);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "esp_ble_gap_set_rand_addr failed: %s (ADV may stay public)",
+             esp_err_to_name(err));
+  } else {
+    ESP_LOGI(TAG,
+             "Static random BT addr set %02X:%02X:%02X:%02X:%02X:%02X (expect sniffer "
+             "'random', not 'public')",
+             addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+  }
+#endif
+}
+
 void Z407Dial::ensure_advertising_() {
   if (esp32_ble::global_ble == nullptr)
     return;
+
+  // Rand addr must exist before BLE_ADDR_TYPE_RANDOM advertising starts/restarts.
+  this->apply_static_random_addr_();
 
   // Real speaker ADV (nRF RAW): 02010A 0503C0FFC2FD 09FFDA01160300000000
   // CMake-patches adv_payload.h → flags 0x0A, UUID then mfg, empty scan rsp.
@@ -324,7 +352,8 @@ void Z407Dial::dump_config() {
   {
     uint8_t mac[6] = {};
     if (esp_read_mac(mac, ESP_MAC_BT) == ESP_OK) {
-      ESP_LOGCONFIG(TAG, "  Spoof BT MAC (esp_read_mac): %02X:%02X:%02X:%02X:%02X:%02X", mac[0],
+      ESP_LOGCONFIG(TAG,
+                    "  Spoof BT MAC: %02X:%02X:%02X:%02X:%02X:%02X (static random ADV type)", mac[0],
                     mac[1], mac[2], mac[3], mac[4], mac[5]);
     }
   }

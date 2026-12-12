@@ -27,14 +27,15 @@ ESP_SYSTEM_INIT_FN(z407_spoof_bt_mac, SECONDARY, BIT(0), 120) {
       Z407_SPOOF_BT_MAC_0, Z407_SPOOF_BT_MAC_1, Z407_SPOOF_BT_MAC_2,
       Z407_SPOOF_BT_MAC_3, Z407_SPOOF_BT_MAC_4, Z407_SPOOF_BT_MAC_5,
   };
-  // Independent of WiFi base MAC — only the Bluetooth public address changes.
+  // Also set ESP_MAC_BT so esp_read_mac / HA text_sensor match. Advertising
+  // still needs esp_ble_gap_set_rand_addr + BLE_ADDR_TYPE_RANDOM (z407_dial.cpp).
   esp_err_t err = esp_iface_mac_addr_set(mac, ESP_MAC_BT);
   if (err != ESP_OK) {
     ESP_EARLY_LOGE(TAG, "esp_iface_mac_addr_set(ESP_MAC_BT) failed: %s", esp_err_to_name(err));
     return err;
   }
-  ESP_EARLY_LOGI(TAG, "BT public MAC → %02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2],
-                 mac[3], mac[4], mac[5]);
+  ESP_EARLY_LOGI(TAG, "BT MAC seed → %02X:%02X:%02X:%02X:%02X:%02X (random type applied after BLE up)",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   return ESP_OK;
 }
 

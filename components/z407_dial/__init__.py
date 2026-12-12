@@ -249,6 +249,29 @@ if(EXISTS "${_z407_adv_payload}")
 endif()
 """
 
+# Spoof path only: advertise as static-random (real speaker is "random" in nRF, not public).
+_Z407_RANDOM_ADDR_CMAKE = r"""
+# z407_dial: BLE_ADDR_TYPE_RANDOM for spoofed speaker MAC
+set(_z407_ble_adv "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/esp32_ble/ble_advertising.cpp")
+if(EXISTS "${_z407_ble_adv}")
+  file(READ "${_z407_ble_adv}" _z407_ba)
+  if(_z407_ba MATCHES "z407_dial: static random own_addr")
+    message(STATUS "z407_dial: ble_advertising.cpp already patched for RANDOM addr")
+  else()
+    string(REPLACE
+      "this->advertising_params_.own_addr_type = BLE_ADDR_TYPE_PUBLIC;"
+      "this->advertising_params_.own_addr_type = BLE_ADDR_TYPE_RANDOM;  // z407_dial: static random own_addr (match speaker)"
+      _z407_ba_new "${_z407_ba}")
+    if(_z407_ba STREQUAL _z407_ba_new)
+      message(WARNING "z407_dial: ble_advertising.cpp own_addr_type pattern not found")
+    else()
+      file(WRITE "${_z407_ble_adv}" "${_z407_ba_new}")
+      message(STATUS "z407_dial: patched ble_advertising.cpp → BLE_ADDR_TYPE_RANDOM")
+    endif()
+  endif()
+endif()
+"""
+
 # Native IDF only reliably honors -Wl flags via target_link_options on src/
 # (cg.add_build_flag can be dropped or not reach the final link). Put wraps in CMake.
 _Z407_HANDLES_CMAKE = r"""
@@ -300,6 +323,8 @@ async def to_code(config):
             cg.add_define(f"Z407_SPOOF_BT_MAC_{i}", HexInt(part))
         # Archive + --gc-sections otherwise drop z407_spoof_bt_mac.c (static init only).
         cg.add_build_flag("-Wl,--undefined=z407_spoof_bt_mac_force_link")
+        # ADV must use RANDOM own_addr + esp_ble_gap_set_rand_addr (see z407_dial.cpp).
+        add_src_cmake(_Z407_RANDOM_ADDR_CMAKE)
 
     # Bluedroid traces — CCCD/value writes show up under GATT/SMP
     esp32_ble.register_bt_logger(
