@@ -272,11 +272,14 @@ if(EXISTS "${_z407_ble_adv}")
 endif()
 """
 
-# Native IDF only reliably honors -Wl flags via target_link_options on src/
-# (cg.add_build_flag can be dropped or not reach the final link). Put wraps in CMake.
+# Linker --wrap is flaky when the call site lives in the same bt archive (HA
+# 2026.11 / IDF 5.x often shows resp=0x000B cmd=0x000E = +3 from 0x1801).
+# Patch Bluedroid sources in-tree AND keep wraps as a second line of defense.
 _Z407_HANDLES_CMAKE = r"""
-# z407_dial: Bluedroid private includes + force linker wraps for ATT layout
+# z407_dial: force GAP 1-5 + FDC2 6-B (no 0x1801)
 idf_component_get_property(esphome_bt_lib bt COMPONENT_LIB)
+idf_component_get_property(_z407_bt_dir bt COMPONENT_DIR)
+
 set(_z407_handles "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/z407_dial/bluedroid_z407_handles.c")
 set_source_files_properties(
     "${_z407_handles}"
@@ -284,18 +287,72 @@ set_source_files_properties(
         INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${esphome_bt_lib},INCLUDE_DIRECTORIES>"
         COMPILE_DEFINITIONS USE_Z407_DIAL_BLUEDROID_HANDLES
 )
-# Must be on COMPONENT_LIB — otherwise GAP grows / 0x1801 returns (+3 handle shift).
-target_link_options(${COMPONENT_LIB} INTERFACE
-    "LINKER:--wrap=gatt_profile_db_init"
-    "LINKER:--wrap=gap_attr_db_init"
-    "LINKER:--wrap=GATTS_CreateService"
-    "LINKER:--wrap=GATTS_AddCharacteristic"
-    "LINKER:--undefined=__wrap_gatt_profile_db_init"
-    "LINKER:--undefined=__wrap_gap_attr_db_init"
-    "LINKER:--undefined=__wrap_GATTS_CreateService"
-    "LINKER:--undefined=__wrap_GATTS_AddCharacteristic"
-)
-message(STATUS "z407_dial: Bluedroid handle wraps linked via target_link_options")
+
+# --- Patch gatt_attr.c: skip Generic Attribute 0x1801 entirely ---
+set(_z407_gatt_attr "${_z407_bt_dir}/host/bluedroid/stack/gatt/gatt_attr.c")
+if(EXISTS "${_z407_gatt_attr}")
+  file(READ "${_z407_gatt_attr}" _z407_ga)
+  if(_z407_ga MATCHES "z407_dial: skip 0x1801")
+    message(STATUS "z407_dial: gatt_attr.c already patched (no 0x1801)")
+  else()
+    string(REGEX REPLACE
+      "(void[ \t]+gatt_profile_db_init[ \t]*\\([ \t]*void[ \t]*\\)[ \t]*\\{)"
+      "\\1\n    /* z407_dial: skip 0x1801 — dial needs GAP@1-5 FDC2@6-B */\n    return;"
+      _z407_ga_new "${_z407_ga}")
+    if(_z407_ga STREQUAL _z407_ga_new)
+      message(WARNING "z407_dial: gatt_profile_db_init pattern not found in gatt_attr.c")
+    else()
+      file(WRITE "${_z407_gatt_attr}" "${_z407_ga_new}")
+      message(STATUS "z407_dial: patched gatt_attr.c → no 0x1801")
+    endif()
+  endif()
+else()
+  message(WARNING "z407_dial: gatt_attr.c not found at ${_z407_gatt_attr}")
+endif()
+
+# --- Patch gap_ble.c: only Device Name + Appearance (5 handles), fix start hdls ---
+set(_z407_gap_ble "${_z407_bt_dir}/host/bluedroid/stack/gap/gap_ble.c")
+if(EXISTS "${_z407_gap_ble}")
+  file(READ "${_z407_gap_ble}" _z407_gb)
+  if(_z407_gb MATCHES "z407_dial: GAP 5 handles")
+    message(STATUS "z407_dial: gap_ble.c already patched (GAP 1-5)")
+  else()
+    string(REPLACE
+      "service_handle = GATTS_CreateService (gap_cb.gatt_if, &uuid, 0, GAP_MAX_ATTR_NUM, TRUE);"
+      "/* z407_dial: GAP 5 handles (svc+name+appearance) like real speaker */\n    gatt_cb.hdl_cfg.gatt_start_hdl = 50;\n    gatt_cb.hdl_cfg.gap_start_hdl = 1;\n    gatt_cb.hdl_cfg.app_start_hdl = 6;\n    service_handle = GATTS_CreateService (gap_cb.gatt_if, &uuid, 0, 5, TRUE);"
+      _z407_gb "${_z407_gb}")
+    # Drop PPCP + Central Address Resolution (extra +2 chars → +4 handles).
+    string(REGEX REPLACE
+      "/\\*[ \t]*add Central address resolution Characteristic[^*]*\\*/[ \t\n]*uuid\\.len = LEN_UUID_16;[ \t\n]*uuid\\.uu\\.uuid16 = p_db_attr->uuid = GATT_UUID_GAP_CENTRAL_ADDR_RESOL;[ \t\n]*p_db_attr->handle = GATTS_AddCharacteristic\\(service_handle, &uuid,[ \t\n]*GATT_PERM_READ, GATT_CHAR_PROP_BIT_READ,[ \t\n]*NULL, NULL\\);[ \t\n]*p_db_attr->attr_value\\.addr_resolution = 0;[ \t\n]*p_db_attr\\+\\+;"
+      "/* z407_dial: skip GATT_UUID_GAP_CENTRAL_ADDR_RESOL */"
+      _z407_gb "${_z407_gb}")
+    if(_z407_gb MATCHES "z407_dial: GAP 5 handles")
+      file(WRITE "${_z407_gap_ble}" "${_z407_gb}")
+      message(STATUS "z407_dial: patched gap_ble.c → GAP 1-5, app@6")
+    else()
+      message(WARNING "z407_dial: gap_ble.c CreateService patch failed")
+    endif()
+  endif()
+else()
+  message(WARNING "z407_dial: gap_ble.c not found at ${_z407_gap_ble}")
+endif()
+
+# Linker wraps (backup if source patch misses)
+foreach(_z407_wrap_tgt ${COMPONENT_LIB} ${esphome_bt_lib})
+  if(TARGET ${_z407_wrap_tgt})
+    target_link_options(${_z407_wrap_tgt} INTERFACE
+        "LINKER:--wrap=gatt_profile_db_init"
+        "LINKER:--wrap=gap_attr_db_init"
+        "LINKER:--wrap=GATTS_CreateService"
+        "LINKER:--wrap=GATTS_AddCharacteristic"
+        "LINKER:--undefined=__wrap_gatt_profile_db_init"
+        "LINKER:--undefined=__wrap_gap_attr_db_init"
+        "LINKER:--undefined=__wrap_GATTS_CreateService"
+        "LINKER:--undefined=__wrap_GATTS_AddCharacteristic"
+    )
+  endif()
+endforeach()
+message(STATUS "z407_dial: Bluedroid handle source patches + wraps configured")
 """
 
 

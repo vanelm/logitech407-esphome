@@ -147,11 +147,19 @@ void Z407Dial::setup() {
   // While connected but silent, remind what we are waiting for
   this->set_interval("z407_conn_wait", 3000, [this]() {
     if (this->state_ == DialState::CONNECTED && !this->saw_command_write_) {
-      ESP_LOGW(TAG,
-               "Connected but silent — att=%s dis_stripped=%s (need CCCD + 0x8405). "
-               "handles resp=0x%04X cmd=0x%04X",
-               YESNO(this->saw_any_att_), YESNO(this->dis_stripped_), this->response_handle_,
-               this->command_handle_);
+      if (this->response_handle_ != 0x0008 || this->command_handle_ != 0x000B) {
+        ESP_LOGE(TAG,
+                 "Connected but silent — HANDLE LAYOUT WRONG resp=0x%04X cmd=0x%04X "
+                 "(want 0x0008/0x000B). Dial uses hardcoded handles; rebuild with clean "
+                 "so Bluedroid 0x1801/GAP patches apply.",
+                 this->response_handle_, this->command_handle_);
+      } else {
+        ESP_LOGW(TAG,
+                 "Connected but silent — att=%s dis_stripped=%s (need CCCD + 0x8405). "
+                 "handles resp=0x%04X cmd=0x%04X",
+                 YESNO(this->saw_any_att_), YESNO(this->dis_stripped_), this->response_handle_,
+                 this->command_handle_);
+      }
     } else if (this->state_ == DialState::HANDSHAKING) {
       ESP_LOGI(TAG, "Handshaking… (waiting for 0x8400 or finishing notifies)");
     }
