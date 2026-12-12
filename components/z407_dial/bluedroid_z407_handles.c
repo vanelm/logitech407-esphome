@@ -60,13 +60,28 @@ UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
                                       tGATT_CHAR_PROP property, tGATT_ATTR_VAL *attr_val,
                                       tGATTS_ATTR_CONTROL *control) {
   // Real speaker GAP 1–5 (nRF): Device Name @3 + PPCP @5 — NOT Appearance.
-  // Stock Bluedroid wants Name+Icon(+PPCP)+CentralAddrResol; keep Name+PPCP only.
+  // Some ESP-IDF builds never add PPCP (only Name+Icon); sniffer then shows char
+  // discovery 1→3→8→B (Name, Response, Command) with holes at 4–5. Force Name+PPCP.
   if (z407_gap5_ && p_char_uuid != NULL && p_char_uuid->len == LEN_UUID_16) {
     UINT16 u = p_char_uuid->uu.uuid16;
-    if (u != GATT_UUID_GAP_DEVICE_NAME && u != GATT_UUID_GAP_PREF_CONN_PARAM) {
-      esp_rom_printf("[z407_handles] skip GAP char uuid=0x%04x\n", (unsigned) u);
+    if (u == GATT_UUID_GAP_DEVICE_NAME) {
+      UINT16 h = __real_GATTS_AddCharacteristic(service_handle, p_char_uuid, perm, property,
+                                                  attr_val, control);
+      tBT_UUID ppcp;
+      ppcp.len = LEN_UUID_16;
+      ppcp.uu.uuid16 = GATT_UUID_GAP_PREF_CONN_PARAM;
+      UINT16 ph =
+          __real_GATTS_AddCharacteristic(service_handle, &ppcp, GATT_PERM_READ,
+                                         GATT_CHAR_PROP_BIT_READ, NULL, NULL);
+      esp_rom_printf("[z407_handles] GAP Name + forced PPCP (ppcp_add=%u)\n", (unsigned) ph);
+      return h;
+    }
+    if (u == GATT_UUID_GAP_PREF_CONN_PARAM) {
+      esp_rom_printf("[z407_handles] skip GAP PPCP (already forced after Name)\n");
       return 0;
     }
+    esp_rom_printf("[z407_handles] skip GAP char uuid=0x%04x\n", (unsigned) u);
+    return 0;
   }
 
   // Real speaker response char: props=0x92 = READ|NOTIFY|EXT_PROP (no 0x2900 descr;
@@ -77,6 +92,8 @@ UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
       (property & GATT_CHAR_PROP_BIT_WRITE) == 0 &&
       (property & GATT_CHAR_PROP_BIT_WRITE_NR) == 0) {
     property = (tGATT_CHAR_PROP) (property | GATT_CHAR_PROP_BIT_EXT_PROP);
+    esp_rom_printf("[z407_handles] FDC2 response props → 0x%02x (want 0x92)\n",
+                   (unsigned) property);
   }
   return __real_GATTS_AddCharacteristic(service_handle, p_char_uuid, perm, property, attr_val,
                                         control);
