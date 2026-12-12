@@ -276,6 +276,18 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
 void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
   switch (event) {
 #ifdef USE_Z407_SPOOF_BT_MAC
+    case ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT:
+    case ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT: {
+      ESP_LOGI(TAG, "ADV/scan-rsp RAW set event=%d status=%d phase=%u", static_cast<int>(event),
+               static_cast<int>(param->adv_data_raw_cmpl.status),
+               static_cast<unsigned>(this->adv_phase_));
+      if (this->adv_phase_ == AdvPhase::SET_ADV_RAW &&
+          event == ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT) {
+        this->cancel_timeout("z407_after_adv_raw");
+        this->start_random_advertising_();
+      }
+      break;
+    }
     case ESP_GAP_BLE_ADV_START_COMPLETE_EVT: {
       const int st = static_cast<int>(param->adv_start_cmpl.status);
       ESP_LOGI(TAG, "ADV_START_COMPLETE status=%d phase=%u", st,
@@ -288,12 +300,13 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
         if (st == 0) {
           this->adv_phase_ = AdvPhase::RUNNING;
           this->advertising_held_ = true;
-          ESP_LOGI(TAG, "RANDOM ADV running — sniffer must show d3:…:8f:0f random");
+          ESP_LOGI(TAG, "RANDOM ADV running — sniffer: d3:…:8f:0f random, nameless, 0x01DA");
         } else {
           ESP_LOGW(TAG, "RANDOM ADV start failed status=%d — retry stop/set/start", st);
           this->begin_stop_for_rand_("start failed");
         }
-      } else if (this->adv_phase_ == AdvPhase::SET_RAND || this->adv_phase_ == AdvPhase::STOP_FOR_RAND) {
+      } else if (this->adv_phase_ == AdvPhase::SET_RAND || this->adv_phase_ == AdvPhase::STOP_FOR_RAND ||
+                 this->adv_phase_ == AdvPhase::SET_ADV_RAW) {
         // ESPHome advertising_refresh() raced us back to PUBLIC — stop again.
         ESP_LOGW(TAG, "ESPHome restarted ADV during phase=%u — forcing stop",
                  static_cast<unsigned>(this->adv_phase_));
@@ -378,9 +391,32 @@ void Z407Dial::request_set_rand_addr_() {
     this->set_timeout("z407_rand_retry", 400, [this]() { this->begin_stop_for_rand_("set_rand err"); });
     return;
   }
-  // Event 19 is dropped by ESPHome — wait for BTM to apply, then start RANDOM.
+  // Event 19 is dropped by ESPHome — wait for BTM to apply, then install speaker ADV bytes.
   this->set_timeout("z407_after_set_rand", 150, [this]() {
     if (this->adv_phase_ == AdvPhase::SET_RAND)
+      this->install_speaker_adv_raw_();
+  });
+#endif
+}
+
+void Z407Dial::install_speaker_adv_raw_() {
+#ifdef USE_Z407_SPOOF_BT_MAC
+  // Real speaker ADV (nRF RAW): 02 01 0A | 05 03 C0 FF C2 FD | 09 FF DA 01 16 03 00 00 00 00
+  // No Complete Local Name — sniffer must NOT show "z407-dial" on the ADV itself.
+  static const uint8_t k_adv[] = {
+      0x02, 0x01, 0x0A, 0x05, 0x03, 0xC0, 0xFF, 0xC2, 0xFD,
+      0x09, 0xFF, 0xDA, 0x01, 0x16, 0x03, 0x00, 0x00, 0x00, 0x00,
+  };
+  this->adv_phase_ = AdvPhase::SET_ADV_RAW;
+  esp_err_t adv_err = esp_ble_gap_config_adv_data_raw(const_cast<uint8_t *>(k_adv), sizeof(k_adv));
+  // Empty scan rsp (real speaker: no name / tx power / dup UUIDs).
+  static uint8_t k_empty_rsp[] = {0x00};
+  esp_err_t rsp_err = esp_ble_gap_config_scan_rsp_data_raw(k_empty_rsp, 0);
+  ESP_LOGI(TAG, "speaker ADV raw (%u B) → %s; empty scan rsp → %s", static_cast<unsigned>(sizeof(k_adv)),
+           esp_err_to_name(adv_err), esp_err_to_name(rsp_err));
+  // Events 4/5 are delivered by ESPHome; also arm a timeout in case ordering races.
+  this->set_timeout("z407_after_adv_raw", 100, [this]() {
+    if (this->adv_phase_ == AdvPhase::SET_ADV_RAW)
       this->start_random_advertising_();
   });
 #endif
@@ -388,6 +424,7 @@ void Z407Dial::request_set_rand_addr_() {
 
 void Z407Dial::start_random_advertising_() {
 #ifdef USE_Z407_SPOOF_BT_MAC
+  this->cancel_timeout("z407_after_adv_raw");
   this->adv_phase_ = AdvPhase::START_RANDOM;
   esp_ble_adv_params_t p = {};
   p.adv_int_min = 0x20;
