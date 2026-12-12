@@ -13,8 +13,9 @@ remote replacements or build their own replacements using off-the-shelf componen
 
 There is currently only a simple prototype and no usable product in place.
 
-Feel free to have a look at the [proof of concept implementation](./main.py) or
-[protocol documentation](doc/Protocol.md).
+Feel free to have a look at the [proof of concept implementation](./main.py),
+[protocol documentation](doc/Protocol.md), or
+[nRF sniffer findings (2026-12-12)](doc/SnifferFindings.md).
 
 
 

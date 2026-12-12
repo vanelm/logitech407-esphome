@@ -6,19 +6,23 @@ The speaker serves as the GATT server with the remote serving as a GATT client.
 ## Connection Establishment
 
 When the speaker is not already connected to a remote it periodically sends out BLE advertisements.
-The advertisements advertise a service with the UUID `0000fdc2-0000-1000-8000-00805f9b34fb`, which is the service
-used to control the speaker.
+The advertisements include Logitech manufacturer data (`0x01DA`), incomplete UUID list `0xFFC0` + `0xFDC2`
+(no Complete Local Name). `0xFDC2` is the GATT control service; `0xFFC0` is advertising-only.
 When a remote is connected to the speaker it will not send advertisements and reject all connection attempts.
 The original Logitech remote disconnects after about 5 minutes of no activity or when its batteries are removed.
 
-Once the speaker has been discovered it can be connected to. Immediately after connecting it is necessary to write the 
-hex value `0x8405` to the GATT characteristic `c2e758b9-0e78-41e0-b0cb-98a593193fc5` (command characteristic). 
-The speaker will respond with `0xd40501` on GATT characteristic `b84ac9c6-29c5-46d4-bba1-9d534784330f` (response
-characteristic).
-After the response has been received one has to send `0x8400` to the command characteristic, which will cause the speaker
-to reply with `0xd40001` on the response characteristic, followed by `0xd40003` to signal the connection is fully established.
-After this the connection is established.
-Failure to do so will cause the speaker to terminate the connection after a few seconds.
+**Security (sniffer-verified, 2026-12-12):** dial ↔ speaker uses **unencrypted ATT**. There is no SMP and no
+`LL_ENC_*` on a successful link after a dial factory reset. See [SnifferFindings.md](SnifferFindings.md).
+
+**GATT table the dial discovers:** GAP `0x1800` handles `0x0001`–`0x0005`, FDC2 `0x0006`–`0x000B`
+(response value `0x0008`, CCCD `0x0009`, command value `0x000B`). No `0x1801` / `0x180A` in that view.
+
+After CONNECT the dial enables notifications (CCCD `@9` = `0x0001`), then writes `0x8405` to the command
+characteristic `c2e758b9-0e78-41e0-b0cb-98a593193fc5`. The speaker notifies `0xd40501` on
+`b84ac9c6-29c5-46d4-bba1-9d534784330f`. Next the dial writes `0x8400`; the stock speaker notifies
+`0xd40002`. (Older notes also mention `0xd40001` / `0xd40003` — those appear in controller-side captures
+against some firmware; the reset dial ↔ speaker capture only showed `0xd40002`.)
+Failure to complete this handshake will cause the speaker to terminate the connection after a few seconds.
 
 ## Commands
 
@@ -82,8 +86,9 @@ The speaker sends responses on the response characteristic (`b84ac9c6-29c5-46d4-
 | Code       | Function                | Description                                                  |
 |------------|-------------------------|--------------------------------------------------------------|
 | `0xd40501` | Initiate Response       | Sent in response to `0x8405` (INITIATE)                      |
-| `0xd40001` | Acknowledge Response    | Sent in response to `0x8400` (ACKNOWLEDGE)                   |
-| `0xd40003` | Connected               | Sent after `0xd40001` to signal connection is fully established |
+| `0xd40002` | Acknowledge Response    | Sent in response to `0x8400` on stock dial↔speaker (sniffer) |
+| `0xd40001` | Acknowledge (alt)       | Seen in some controller↔speaker captures                     |
+| `0xd40003` | Connected (alt)         | Trailing connected signal in some controller captures        |
 
 ### Command Confirmations
 

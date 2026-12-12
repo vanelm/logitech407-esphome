@@ -34,9 +34,9 @@ class Z407DialBinarySensor;
  * (advertise: true) so advertising is owned by ESPHome's static service path.
  * This component wires writes/notifies and maps commands to triggers.
  *
- * The stock dial (Crowley / field logs) expects: bonded peer, speaker-like
- * GATT layout, and the peripheral to kick off encryption on connect. Without
- * that it sits connected and silent, then leaves with HCI 0x13.
+ * Sniffer (2026-12-12, dial factory-reset ↔ real speaker): open ATT only —
+ * no SMP / LL_ENC. Need speaker-like ADV + GATT handles (GAP 1–5, FDC2 6–B),
+ * then CCCD @9 → 0x8405 → 0x8400. Do NOT call esp_ble_set_encryption.
  */
 class Z407Dial : public Component {
  public:
@@ -132,10 +132,7 @@ class Z407Dial : public Component {
   void set_state_(DialState state);
   void ensure_advertising_();
   void strip_device_information_service_();
-  void configure_smp_bonding_();
-  void clear_all_bonds_();
   static std::string format_hex_(std::span<const uint8_t> data);
-  static const char *smp_key_type_to_str_(esp_ble_key_type_t t);
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
   esp32_ble_server::BLECharacteristic *response_char_{nullptr};
@@ -147,9 +144,7 @@ class Z407Dial : public Component {
   bool ffc0_uuid_added_{false};
   bool saw_command_write_{false};
   bool saw_any_att_{false};
-  bool encryption_started_{false};
   bool dis_stripped_{false};
-  uint8_t smp_keys_this_link_{0};
   uint16_t response_handle_{0};
   uint16_t command_handle_{0};
   uint16_t response_cccd_handle_{0};
