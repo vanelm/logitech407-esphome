@@ -222,11 +222,10 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
       snprintf(addr, sizeof(addr), "%02X:%02X:%02X:%02X:%02X:%02X", c.remote_bda[0], c.remote_bda[1],
                c.remote_bda[2], c.remote_bda[3], c.remote_bda[4], c.remote_bda[5]);
       memcpy(this->peer_bda_, c.remote_bda, sizeof(esp_bd_addr_t));
-      // If dial still has a bond from older SMP builds, kill it so ATT stays plaintext.
-      esp_err_t bond_err = esp_ble_remove_bond_device(this->peer_bda_);
-      ESP_LOGI(TAG,
-               "GATTS CONNECT peer=%s conn=%u role=%u — open ATT (remove_bond=%s)", addr, c.conn_id,
-               c.link_role, esp_err_to_name(bond_err));
+      // Do NOT remove_bond here — Bluedroid tears the ACL down (HCI disconnect 0x13)
+      // and the dial reconnect-storms. Bonds are wiped once at setup only.
+      ESP_LOGI(TAG, "GATTS CONNECT peer=%s conn=%u role=%u — open ATT", addr, c.conn_id,
+               c.link_role);
       break;
     }
     case ESP_GATTS_READ_EVT: {
