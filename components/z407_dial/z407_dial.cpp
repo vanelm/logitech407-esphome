@@ -276,13 +276,17 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
 void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
   switch (event) {
 #ifdef USE_Z407_SPOOF_BT_MAC
-    case ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT:
-    case ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT: {
-      ESP_LOGI(TAG, "ADV/scan-rsp RAW set event=%d status=%d phase=%u", static_cast<int>(event),
+    case ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT: {
+      ESP_LOGI(TAG, "ADV_DATA_RAW_SET status=%d phase=%u",
                static_cast<int>(param->adv_data_raw_cmpl.status),
                static_cast<unsigned>(this->adv_phase_));
-      if (this->adv_phase_ == AdvPhase::SET_ADV_RAW &&
-          event == ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT) {
+      break;
+    }
+    case ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT: {
+      ESP_LOGI(TAG, "SCAN_RSP_RAW_SET status=%d phase=%u",
+               static_cast<int>(param->scan_rsp_data_raw_cmpl.status),
+               static_cast<unsigned>(this->adv_phase_));
+      if (this->adv_phase_ == AdvPhase::SET_ADV_RAW) {
         this->cancel_timeout("z407_after_adv_raw");
         this->start_random_advertising_();
       }
