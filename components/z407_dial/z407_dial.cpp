@@ -281,26 +281,23 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
       ESP_LOGI(TAG, "ADV_START_COMPLETE status=%d phase=%u", st,
                static_cast<unsigned>(this->adv_phase_));
       if (this->adv_phase_ == AdvPhase::INSTALL_PAYLOAD) {
-        // Payload is in the controller; stop PUBLIC ADV before set_rand_addr.
+        // Payload is in the controller; stop before set_rand_addr (BTM rejects while ADV up).
         this->adv_payload_installed_ = true;
-        this->adv_phase_ = AdvPhase::STOP_FOR_RAND;
-        esp_err_t err = esp_ble_gap_stop_advertising();
-        ESP_LOGI(TAG, "Payload installed — stop PUBLIC ADV (err=%s)", esp_err_to_name(err));
-        // Fallback if STOP event never arrives
-        this->set_timeout("z407_stop_fallback", 300, [this]() {
-          if (this->adv_phase_ == AdvPhase::STOP_FOR_RAND)
-            this->request_set_rand_addr_();
-        });
+        this->begin_stop_for_rand_("payload installed");
       } else if (this->adv_phase_ == AdvPhase::START_RANDOM) {
         if (st == 0) {
           this->adv_phase_ = AdvPhase::RUNNING;
           this->advertising_held_ = true;
           ESP_LOGI(TAG, "RANDOM ADV running — sniffer must show d3:…:8f:0f random");
         } else {
-          ESP_LOGW(TAG, "RANDOM ADV start failed status=%d — retry from SET_RAND", st);
-          this->adv_phase_ = AdvPhase::SET_RAND;
-          this->set_timeout("z407_rand_retry", 300, [this]() { this->request_set_rand_addr_(); });
+          ESP_LOGW(TAG, "RANDOM ADV start failed status=%d — retry stop/set/start", st);
+          this->begin_stop_for_rand_("start failed");
         }
+      } else if (this->adv_phase_ == AdvPhase::SET_RAND || this->adv_phase_ == AdvPhase::STOP_FOR_RAND) {
+        // ESPHome advertising_refresh() raced us back to PUBLIC — stop again.
+        ESP_LOGW(TAG, "ESPHome restarted ADV during phase=%u — forcing stop",
+                 static_cast<unsigned>(this->adv_phase_));
+        this->begin_stop_for_rand_("esphome race");
       }
       break;
     }
@@ -314,22 +311,9 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
       }
       break;
     }
-    case ESP_GAP_BLE_SET_STATIC_RAND_ADDR_EVT: {
-      const int st = static_cast<int>(param->set_rand_addr_cmpl.status);
-      ESP_LOGI(TAG, "SET_STATIC_RAND_ADDR status=%d phase=%u", st,
-               static_cast<unsigned>(this->adv_phase_));
-      if (this->adv_phase_ != AdvPhase::SET_RAND)
-        break;
-      if (st == static_cast<int>(ESP_BT_STATUS_SUCCESS)) {
-        this->start_random_advertising_();
-      } else {
-        ESP_LOGW(TAG, "set_rand_addr failed — retry stop/set");
-        this->adv_phase_ = AdvPhase::STOP_FOR_RAND;
-        esp_ble_gap_stop_advertising();
-        this->set_timeout("z407_rand_retry", 300, [this]() { this->request_set_rand_addr_(); });
-      }
-      break;
-    }
+      // ESPHome 2026.11 drops ESP_GAP_BLE_SET_STATIC_RAND_ADDR_EVT (19) in
+      // ESP32BLE::gap_event_handler — never reaches registered handlers. After
+      // set_rand_addr() returns ESP_OK we arm a timeout instead (see request_set_rand_addr_).
 #endif
     case ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT: {
       const auto &p = param->update_conn_params;
@@ -353,6 +337,8 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
 void Z407Dial::prepare_adv_payload_() {
   if (esp32_ble::global_ble == nullptr)
     return;
+  // WARNING: advertising_set_service_data_and_name() calls advertising_refresh() and
+  // restarts ADV as PUBLIC. Only call while intentionally installing payload.
   esp32_ble::global_ble->advertising_set_service_data_and_name(std::span<const uint8_t>{}, false);
   esp32_ble::global_ble->advertising_clear_priority_uuid();
   if (!this->ffc0_uuid_added_) {
@@ -361,9 +347,25 @@ void Z407Dial::prepare_adv_payload_() {
   }
 }
 
+void Z407Dial::begin_stop_for_rand_(const char *why) {
+#ifdef USE_Z407_SPOOF_BT_MAC
+  this->advertising_held_ = false;
+  this->cancel_timeout("z407_after_set_rand");
+  this->cancel_timeout("z407_rand_retry");
+  this->adv_phase_ = AdvPhase::STOP_FOR_RAND;
+  esp_err_t err = esp_ble_gap_stop_advertising();
+  ESP_LOGI(TAG, "stop ADV for rand (%s) → %s", why, esp_err_to_name(err));
+  this->set_timeout("z407_stop_fallback", 300, [this]() {
+    if (this->adv_phase_ == AdvPhase::STOP_FOR_RAND)
+      this->request_set_rand_addr_();
+  });
+#endif
+}
+
 void Z407Dial::request_set_rand_addr_() {
 #ifdef USE_Z407_SPOOF_BT_MAC
   this->adv_phase_ = AdvPhase::SET_RAND;
+  this->cancel_timeout("z407_after_set_rand");
   esp_bd_addr_t addr = {
       Z407_SPOOF_BT_MAC_0, Z407_SPOOF_BT_MAC_1, Z407_SPOOF_BT_MAC_2,
       Z407_SPOOF_BT_MAC_3, Z407_SPOOF_BT_MAC_4, Z407_SPOOF_BT_MAC_5,
@@ -372,12 +374,15 @@ void Z407Dial::request_set_rand_addr_() {
   ESP_LOGI(TAG, "esp_ble_gap_set_rand_addr %02X:%02X:%02X:%02X:%02X:%02X → %s", addr[0], addr[1],
            addr[2], addr[3], addr[4], addr[5], esp_err_to_name(err));
   if (err != ESP_OK) {
-    this->set_timeout("z407_rand_retry", 500, [this]() {
-      esp_ble_gap_stop_advertising();
-      this->adv_phase_ = AdvPhase::STOP_FOR_RAND;
-      this->set_timeout("z407_rand_retry2", 200, [this]() { this->request_set_rand_addr_(); });
-    });
+    // Still advertising/scanning — stop and retry.
+    this->set_timeout("z407_rand_retry", 400, [this]() { this->begin_stop_for_rand_("set_rand err"); });
+    return;
   }
+  // Event 19 is dropped by ESPHome — wait for BTM to apply, then start RANDOM.
+  this->set_timeout("z407_after_set_rand", 150, [this]() {
+    if (this->adv_phase_ == AdvPhase::SET_RAND)
+      this->start_random_advertising_();
+  });
 #endif
 }
 
@@ -395,7 +400,7 @@ void Z407Dial::start_random_advertising_() {
   ESP_LOGI(TAG, "ADV start own_addr=RANDOM → %s", esp_err_to_name(err));
   if (err != ESP_OK) {
     this->advertising_held_ = false;
-    this->set_timeout("z407_rand_retry", 500, [this]() { this->request_set_rand_addr_(); });
+    this->set_timeout("z407_rand_retry", 400, [this]() { this->begin_stop_for_rand_("start err"); });
   }
 #endif
 }
@@ -404,11 +409,9 @@ void Z407Dial::ensure_advertising_() {
   if (esp32_ble::global_ble == nullptr)
     return;
 
-  this->prepare_adv_payload_();
-
 #ifdef USE_Z407_SPOOF_BT_MAC
-  // Strict order: install payload (PUBLIC) → STOP → set_rand_addr → START RANDOM.
-  // Never call set_rand_addr or RANDOM start while ADV/scan is active.
+  // Do NOT call prepare_adv_payload_ here when mid-flight or RUNNING — it triggers
+  // ESPHome advertising_refresh() → PUBLIC ADV and races set_rand_addr.
   if (this->adv_phase_ == AdvPhase::RUNNING && this->advertising_held_)
     return;
   if (this->adv_phase_ != AdvPhase::IDLE && this->adv_phase_ != AdvPhase::RUNNING)
@@ -416,19 +419,16 @@ void Z407Dial::ensure_advertising_() {
 
   if (!this->adv_payload_installed_) {
     this->adv_phase_ = AdvPhase::INSTALL_PAYLOAD;
+    this->prepare_adv_payload_();
     esp32_ble::global_ble->advertising_start();
     ESP_LOGI(TAG, "Installing ADV payload via ESPHome (PUBLIC, then switch to RANDOM)");
     return;
   }
 
-  // Payload already in controller but not running as RANDOM — set addr + start.
-  this->adv_phase_ = AdvPhase::STOP_FOR_RAND;
-  esp_ble_gap_stop_advertising();
-  this->set_timeout("z407_stop_fallback", 300, [this]() {
-    if (this->adv_phase_ == AdvPhase::STOP_FOR_RAND)
-      this->request_set_rand_addr_();
-  });
+  // Payload already in controller but not RUNNING as RANDOM.
+  this->begin_stop_for_rand_("ensure re-enter");
 #else
+  this->prepare_adv_payload_();
   if (!this->advertising_held_) {
     esp32_ble::global_ble->advertising_start();
     this->advertising_held_ = true;

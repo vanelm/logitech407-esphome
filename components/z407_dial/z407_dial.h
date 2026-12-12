@@ -134,6 +134,7 @@ class Z407Dial : public Component {
   void ensure_advertising_();
   void strip_device_information_service_();
   void prepare_adv_payload_();
+  void begin_stop_for_rand_(const char *why);
   void start_random_advertising_();
   void request_set_rand_addr_();
   static std::string format_hex_(std::span<const uint8_t> data);
@@ -142,7 +143,7 @@ class Z407Dial : public Component {
     IDLE = 0,
     INSTALL_PAYLOAD,   // ESPHome advertising_start (PUBLIC, payload only)
     STOP_FOR_RAND,     // waiting ADV_STOP after payload install
-    SET_RAND,          // waiting SET_STATIC_RAND_ADDR
+    SET_RAND,          // set_rand queued; ESPHome drops evt 19 — use timeout
     START_RANDOM,      // waiting ADV_START with BLE_ADDR_TYPE_RANDOM
     RUNNING,           // sniffer should show 'random'
   };
