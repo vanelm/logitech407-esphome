@@ -233,6 +233,11 @@ binary_sensor:
     connected:
       name: "Z407 Dial Connected"
 
+text_sensor:
+  - platform: z407_dial
+    bt_mac:
+      name: "Z407 Dial BT MAC"
+
 button:
   - platform: restart
     name: "Z407 Dial Restart"

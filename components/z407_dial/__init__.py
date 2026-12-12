@@ -8,8 +8,8 @@ GATT service 0xFDC2 must be declared on esp32_ble_server in YAML with
 advertise: true (before 0x180A); this component binds to those characteristics.
 
 Bluedroid linker wraps + a CMake patch force the real-speaker ATT layout
-(GAP 1-5, FDC2 6-B → response 0x0008 / command 0x000B). Without that the dial
-finishes SMP and never writes 0x8405.
+(GAP 1-5, FDC2 6-B → response 0x0008 / command 0x000B). Sniffer: open ATT,
+no SMP — wrong handles still leave the dial silent after connect.
 """
 import esphome.codegen as cg
 import esphome.config_validation as cv
