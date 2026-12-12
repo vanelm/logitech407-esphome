@@ -132,8 +132,7 @@ class Z407Dial : public Component {
   void set_state_(DialState state);
   void ensure_advertising_();
   void strip_device_information_service_();
-  void apply_static_random_addr_();
-  void request_set_rand_addr_();
+  void restart_adv_as_static_random_();
   static std::string format_hex_(std::span<const uint8_t> data);
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
@@ -144,11 +143,12 @@ class Z407Dial : public Component {
   DialState state_{DialState::IDLE};
   bool advertising_held_{false};
   bool ffc0_uuid_added_{false};
+  bool adv_payload_installed_{false};
   bool saw_command_write_{false};
   bool saw_any_att_{false};
   bool dis_stripped_{false};
   bool rand_addr_applied_{false};
-  bool rand_addr_pending_{false};
+  bool rand_restart_pending_{false};
   uint16_t response_handle_{0};
   uint16_t command_handle_{0};
   uint16_t response_cccd_handle_{0};

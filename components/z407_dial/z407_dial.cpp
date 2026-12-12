@@ -81,8 +81,6 @@ void Z407Dial::setup() {
   }
 
   // Real speaker: open ATT only (no SMP). Do not configure bonding or clear bonds.
-  // Spoof MAC must be a static-random identity (sniffer: "random"), not public.
-  this->apply_static_random_addr_();
 
   esp32_ble_server::global_ble_server->on_connect([this](uint16_t conn_id) {
     ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — expect open ATT: CCCD → WRITE 84 05 (no SMP)",
@@ -135,9 +133,8 @@ void Z407Dial::setup() {
     if (this->state_ == DialState::IDLE) {
       this->ensure_advertising_();
       ESP_LOGI(TAG,
-               "Waiting for dial — ADV FFC0+FDC2+0x01DA; rand_addr=%s pending=%s held=%s",
-               YESNO(this->rand_addr_applied_), YESNO(this->rand_addr_pending_),
-               YESNO(this->advertising_held_));
+               "Waiting for dial — ADV FFC0+FDC2+0x01DA; random_adv=%s held=%s",
+               YESNO(this->rand_addr_applied_), YESNO(this->advertising_held_));
     }
   });
   // While connected but silent, remind what we are waiting for
@@ -268,28 +265,15 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   switch (event) {
     case ESP_GAP_BLE_SET_STATIC_RAND_ADDR_EVT: {
 #ifdef USE_Z407_SPOOF_BT_MAC
-      const esp_bt_status_t st = param->set_rand_addr_cmpl.status;
-      ESP_LOGI(TAG, "SET_STATIC_RAND_ADDR status=%d", static_cast<int>(st));
-      if (st == ESP_BT_STATUS_SUCCESS && !this->rand_addr_applied_) {
-        this->rand_addr_applied_ = true;
-        this->rand_addr_pending_ = false;
-        this->cancel_timeout("z407_adv_after_rand");
-        ESP_LOGI(TAG, "SET_STATIC_RAND_ADDR OK — starting ADV as static random");
-        this->ensure_advertising_();
-      } else if (st != ESP_BT_STATUS_SUCCESS) {
-        this->rand_addr_pending_ = false;
-        this->set_timeout("z407_rand_retry", 300, [this]() { this->apply_static_random_addr_(); });
-      }
+      ESP_LOGI(TAG, "SET_STATIC_RAND_ADDR status=%d",
+               static_cast<int>(param->set_rand_addr_cmpl.status));
 #endif
       break;
     }
-    case ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT: {
+    case ESP_GAP_BLE_ADV_START_COMPLETE_EVT: {
 #ifdef USE_Z407_SPOOF_BT_MAC
-      if (this->rand_addr_pending_ && !this->rand_addr_applied_) {
-        ESP_LOGI(TAG, "ADV_STOP_COMPLETE — setting static random addr");
-        this->cancel_timeout("z407_rand_after_stop");
-        this->request_set_rand_addr_();
-      }
+      ESP_LOGI(TAG, "ADV_START_COMPLETE status=%d (want RANDOM own_addr in sniffer)",
+               static_cast<int>(param->adv_start_cmpl.status));
 #endif
       break;
     }
@@ -312,55 +296,38 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   }
 }
 
-void Z407Dial::request_set_rand_addr_() {
+void Z407Dial::restart_adv_as_static_random_() {
 #ifdef USE_Z407_SPOOF_BT_MAC
-  if (this->rand_addr_applied_)
+  if (this->rand_restart_pending_)
     return;
-  esp_bd_addr_t addr = {
-      Z407_SPOOF_BT_MAC_0, Z407_SPOOF_BT_MAC_1, Z407_SPOOF_BT_MAC_2,
-      Z407_SPOOF_BT_MAC_3, Z407_SPOOF_BT_MAC_4, Z407_SPOOF_BT_MAC_5,
-  };
-  esp_err_t err = esp_ble_gap_set_rand_addr(addr);
-  ESP_LOGI(TAG, "esp_ble_gap_set_rand_addr %02X:%02X:%02X:%02X:%02X:%02X → %s", addr[0], addr[1],
-           addr[2], addr[3], addr[4], addr[5], esp_err_to_name(err));
-  if (err != ESP_OK) {
-    this->rand_addr_pending_ = false;
-    return;
-  }
-  // Don't rely only on GAP event 19 (ESPHome may ignore it) — start ADV shortly after.
-  this->set_timeout("z407_adv_after_rand", 200, [this]() {
-    if (this->rand_addr_applied_)
-      return;
-    this->rand_addr_applied_ = true;
-    this->rand_addr_pending_ = false;
-    ESP_LOGI(TAG, "Assuming static random addr applied — starting ADV");
-    this->ensure_advertising_();
-  });
-#endif
-}
-
-void Z407Dial::apply_static_random_addr_() {
-#ifndef USE_Z407_SPOOF_BT_MAC
-  this->rand_addr_applied_ = true;
-  return;
-#else
-  if (this->rand_addr_applied_)
-    return;
-  // Allow retry if a previous attempt got stuck pending with ADV down.
-  if (this->rand_addr_pending_) {
-    ESP_LOGW(TAG, "Static random addr still pending — retrying stop/set");
-    this->rand_addr_pending_ = false;
-  }
-
-  // BTM rejects set_rand_addr while advertising ("can't set randaddress") — stop first.
-  this->rand_addr_pending_ = true;
+  this->rand_restart_pending_ = true;
   this->advertising_held_ = false;
-  esp_err_t stop_err = esp_ble_gap_stop_advertising();
-  ESP_LOGI(TAG, "Stopping ADV before static random addr (stop=%s)", esp_err_to_name(stop_err));
-  // ADV_STOP_COMPLETE may call request_set_rand_addr_; deferred call covers no-op stop.
-  this->set_timeout("z407_rand_after_stop", 150, [this]() {
-    if (!this->rand_addr_applied_)
-      this->request_set_rand_addr_();
+
+  // ESPHome's advertising_start/refresh always uses BLE_ADDR_TYPE_PUBLIC — override.
+  esp_ble_gap_stop_advertising();
+  this->set_timeout("z407_rand_restart", 100, [this]() {
+    esp_bd_addr_t addr = {
+        Z407_SPOOF_BT_MAC_0, Z407_SPOOF_BT_MAC_1, Z407_SPOOF_BT_MAC_2,
+        Z407_SPOOF_BT_MAC_3, Z407_SPOOF_BT_MAC_4, Z407_SPOOF_BT_MAC_5,
+    };
+    esp_err_t err = esp_ble_gap_set_rand_addr(addr);
+    ESP_LOGI(TAG, "esp_ble_gap_set_rand_addr %02X:%02X:%02X:%02X:%02X:%02X → %s", addr[0],
+             addr[1], addr[2], addr[3], addr[4], addr[5], esp_err_to_name(err));
+    this->set_timeout("z407_rand_start", 100, [this]() {
+      esp_ble_adv_params_t p = {};
+      p.adv_int_min = 0x20;
+      p.adv_int_max = 0x40;
+      p.adv_type = ADV_TYPE_IND;
+      p.own_addr_type = BLE_ADDR_TYPE_RANDOM;
+      p.channel_map = ADV_CHNL_ALL;
+      p.adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY;
+      esp_err_t start_err = esp_ble_gap_start_advertising(&p);
+      this->rand_restart_pending_ = false;
+      this->rand_addr_applied_ = (start_err == ESP_OK);
+      this->advertising_held_ = (start_err == ESP_OK);
+      ESP_LOGI(TAG, "ADV start own_addr=RANDOM → %s (sniffer must show 'random' not 'public')",
+               esp_err_to_name(start_err));
+    });
   });
 #endif
 }
@@ -368,13 +335,6 @@ void Z407Dial::apply_static_random_addr_() {
 void Z407Dial::ensure_advertising_() {
   if (esp32_ble::global_ble == nullptr)
     return;
-
-#ifdef USE_Z407_SPOOF_BT_MAC
-  if (!this->rand_addr_applied_) {
-    this->apply_static_random_addr_();
-    return;  // resume after set_rand_addr (+ timeout / GAP event)
-  }
-#endif
 
   // Real speaker ADV (nRF RAW): 02010A 0503C0FFC2FD 09FFDA01160300000000
   // CMake-patches adv_payload.h → flags 0x0A, UUID then mfg, empty scan rsp.
@@ -387,6 +347,17 @@ void Z407Dial::ensure_advertising_() {
     this->ffc0_uuid_added_ = true;
   }
 
+#ifdef USE_Z407_SPOOF_BT_MAC
+  // Install ADV payload once via ESPHome (it starts as PUBLIC), then always
+  // re-start ourselves with BLE_ADDR_TYPE_RANDOM — cmake patch is not enough because
+  // advertising_refresh() keeps forcing PUBLIC.
+  if (!this->adv_payload_installed_) {
+    esp32_ble::global_ble->advertising_start();
+    this->adv_payload_installed_ = true;
+    ESP_LOGI(TAG, "ESPHome ADV payload installed (brief PUBLIC) — switching to RANDOM");
+  }
+  this->restart_adv_as_static_random_();
+#else
   if (!this->advertising_held_) {
     esp32_ble::global_ble->advertising_start();
     this->advertising_held_ = true;
@@ -394,6 +365,7 @@ void Z407Dial::ensure_advertising_() {
   } else {
     esp32_ble::global_ble->advertising_refresh();
   }
+#endif
 }
 
 void Z407Dial::dump_config() {
