@@ -263,6 +263,34 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
 
 void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
   switch (event) {
+    case ESP_GAP_BLE_SET_STATIC_RAND_ADDR_EVT: {
+#ifdef USE_Z407_SPOOF_BT_MAC
+      const esp_bt_status_t st = param->set_rand_addr_cmpl.status;
+      this->rand_addr_pending_ = false;
+      if (st == ESP_BT_STATUS_SUCCESS) {
+        this->rand_addr_applied_ = true;
+        ESP_LOGI(TAG, "SET_STATIC_RAND_ADDR OK — starting ADV as static random");
+        this->ensure_advertising_();
+      } else {
+        ESP_LOGW(TAG, "SET_STATIC_RAND_ADDR failed status=%d — retrying once", static_cast<int>(st));
+        // One delayed retry after ADV has had time to stop
+        this->set_timeout("z407_rand_retry", 200, [this]() {
+          this->rand_addr_pending_ = false;
+          this->apply_static_random_addr_();
+        });
+      }
+#endif
+      break;
+    }
+    case ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT: {
+#ifdef USE_Z407_SPOOF_BT_MAC
+      if (this->rand_addr_pending_ && !this->rand_addr_applied_) {
+        ESP_LOGI(TAG, "ADV_STOP_COMPLETE — setting static random addr");
+        this->request_set_rand_addr_();
+      }
+#endif
+      break;
+    }
     case ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT: {
       const auto &p = param->update_conn_params;
       ESP_LOGI(TAG,
@@ -282,24 +310,45 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   }
 }
 
-void Z407Dial::apply_static_random_addr_() {
+void Z407Dial::request_set_rand_addr_() {
 #ifdef USE_Z407_SPOOF_BT_MAC
-  // D3:81:… has top two bits 11 → valid static random. Must set before ADV with
-  // BLE_ADDR_TYPE_RANDOM (CMake-patches ble_advertising.cpp when spoof is on).
+  if (this->rand_addr_applied_)
+    return;
   esp_bd_addr_t addr = {
       Z407_SPOOF_BT_MAC_0, Z407_SPOOF_BT_MAC_1, Z407_SPOOF_BT_MAC_2,
       Z407_SPOOF_BT_MAC_3, Z407_SPOOF_BT_MAC_4, Z407_SPOOF_BT_MAC_5,
   };
   esp_err_t err = esp_ble_gap_set_rand_addr(addr);
   if (err != ESP_OK) {
-    ESP_LOGW(TAG, "esp_ble_gap_set_rand_addr failed: %s (ADV may stay public)",
-             esp_err_to_name(err));
-  } else {
-    ESP_LOGI(TAG,
-             "Static random BT addr set %02X:%02X:%02X:%02X:%02X:%02X (expect sniffer "
-             "'random', not 'public')",
-             addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+    ESP_LOGW(TAG, "esp_ble_gap_set_rand_addr failed: %s", esp_err_to_name(err));
+    this->rand_addr_pending_ = false;
+    return;
   }
+  ESP_LOGI(TAG,
+           "esp_ble_gap_set_rand_addr %02X:%02X:%02X:%02X:%02X:%02X — waiting "
+           "SET_STATIC_RAND_ADDR",
+           addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+#endif
+}
+
+void Z407Dial::apply_static_random_addr_() {
+#ifndef USE_Z407_SPOOF_BT_MAC
+  this->rand_addr_applied_ = true;
+  return;
+#else
+  if (this->rand_addr_applied_ || this->rand_addr_pending_)
+    return;
+
+  // BTM rejects set_rand_addr while advertising ("can't set randaddress") — stop first.
+  this->rand_addr_pending_ = true;
+  this->advertising_held_ = false;
+  esp_err_t stop_err = esp_ble_gap_stop_advertising();
+  ESP_LOGI(TAG, "Stopping ADV before static random addr (stop=%s)", esp_err_to_name(stop_err));
+  // ADV_STOP_COMPLETE will call request_set_rand_addr_; also defer in case stop is a no-op.
+  this->set_timeout("z407_rand_after_stop", 100, [this]() {
+    if (!this->rand_addr_applied_ && this->rand_addr_pending_)
+      this->request_set_rand_addr_();
+  });
 #endif
 }
 
@@ -307,8 +356,12 @@ void Z407Dial::ensure_advertising_() {
   if (esp32_ble::global_ble == nullptr)
     return;
 
-  // Rand addr must exist before BLE_ADDR_TYPE_RANDOM advertising starts/restarts.
-  this->apply_static_random_addr_();
+#ifdef USE_Z407_SPOOF_BT_MAC
+  if (!this->rand_addr_applied_) {
+    this->apply_static_random_addr_();
+    return;  // resume from ESP_GAP_BLE_SET_STATIC_RAND_ADDR_EVT
+  }
+#endif
 
   // Real speaker ADV (nRF RAW): 02010A 0503C0FFC2FD 09FFDA01160300000000
   // CMake-patches adv_payload.h → flags 0x0A, UUID then mfg, empty scan rsp.

@@ -133,6 +133,7 @@ class Z407Dial : public Component {
   void ensure_advertising_();
   void strip_device_information_service_();
   void apply_static_random_addr_();
+  void request_set_rand_addr_();
   static std::string format_hex_(std::span<const uint8_t> data);
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
@@ -146,6 +147,8 @@ class Z407Dial : public Component {
   bool saw_command_write_{false};
   bool saw_any_att_{false};
   bool dis_stripped_{false};
+  bool rand_addr_applied_{false};
+  bool rand_addr_pending_{false};
   uint16_t response_handle_{0};
   uint16_t command_handle_{0};
   uint16_t response_cccd_handle_{0};
