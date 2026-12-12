@@ -7,6 +7,7 @@
 #include "esphome/components/esp32_ble_server/ble_characteristic.h"
 #include "esphome/components/z407_dial/z407_protocol.h"
 
+#include <cstdint>
 #include <span>
 #include <string>
 #include <vector>
@@ -132,8 +133,19 @@ class Z407Dial : public Component {
   void set_state_(DialState state);
   void ensure_advertising_();
   void strip_device_information_service_();
-  void restart_adv_as_static_random_();
+  void prepare_adv_payload_();
+  void start_random_advertising_();
+  void request_set_rand_addr_();
   static std::string format_hex_(std::span<const uint8_t> data);
+
+  enum class AdvPhase : uint8_t {
+    IDLE = 0,
+    INSTALL_PAYLOAD,   // ESPHome advertising_start (PUBLIC, payload only)
+    STOP_FOR_RAND,     // waiting ADV_STOP after payload install
+    SET_RAND,          // waiting SET_STATIC_RAND_ADDR
+    START_RANDOM,      // waiting ADV_START with BLE_ADDR_TYPE_RANDOM
+    RUNNING,           // sniffer should show 'random'
+  };
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
   esp32_ble_server::BLECharacteristic *response_char_{nullptr};
@@ -141,14 +153,13 @@ class Z407Dial : public Component {
   esp32_ble_server::BLECharacteristic *alt_response_char_{nullptr};
 
   DialState state_{DialState::IDLE};
+  AdvPhase adv_phase_{AdvPhase::IDLE};
   bool advertising_held_{false};
   bool ffc0_uuid_added_{false};
   bool adv_payload_installed_{false};
   bool saw_command_write_{false};
   bool saw_any_att_{false};
   bool dis_stripped_{false};
-  bool rand_addr_applied_{false};
-  bool rand_restart_pending_{false};
   uint16_t response_handle_{0};
   uint16_t command_handle_{0};
   uint16_t response_cccd_handle_{0};
