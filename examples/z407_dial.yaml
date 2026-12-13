@@ -84,6 +84,9 @@ esp32_ble:
 # GATT: only 0x1800 + 0xFDC2 — 0xFFC0 is advertising-only.
 # pairing_enabled left off: real dial never SEC_REQ / encrypts on this path.
 esp32_ble_server:
+  # Stock dial↔speaker is open ATT (no SMP). Keep pairing off so Bluedroid
+  # never starts Just Works before the dial's plaintext CCCD write.
+  pairing_enabled: false
   # Company ID 0x01DA (Logitech) LE + payload seen on the real speaker
   manufacturer_data: [0xDA, 0x01, 0x16, 0x03, 0x00, 0x00, 0x00, 0x00]
   services:

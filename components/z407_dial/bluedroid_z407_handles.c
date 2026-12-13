@@ -65,6 +65,9 @@ UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
   if (z407_gap5_ && p_char_uuid != NULL && p_char_uuid->len == LEN_UUID_16) {
     UINT16 u = p_char_uuid->uu.uuid16;
     if (u == GATT_UUID_GAP_DEVICE_NAME) {
+      // Stock speaker: Device Name props=0x0A (Read|Write), PPCP props=0x02.
+      perm = (tGATT_PERM) (GATT_PERM_READ | GATT_PERM_WRITE);
+      property = (tGATT_CHAR_PROP) (GATT_CHAR_PROP_BIT_READ | GATT_CHAR_PROP_BIT_WRITE);
       UINT16 h = __real_GATTS_AddCharacteristic(service_handle, p_char_uuid, perm, property,
                                                   attr_val, control);
       tBT_UUID ppcp;
@@ -73,7 +76,7 @@ UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
       UINT16 ph =
           __real_GATTS_AddCharacteristic(service_handle, &ppcp, GATT_PERM_READ,
                                          GATT_CHAR_PROP_BIT_READ, NULL, NULL);
-      esp_rom_printf("[z407_handles] GAP Name + forced PPCP (ppcp_add=%u)\n", (unsigned) ph);
+      esp_rom_printf("[z407_handles] GAP Name props=0x0A + PPCP (ppcp_add=%u)\n", (unsigned) ph);
       return h;
     }
     if (u == GATT_UUID_GAP_PREF_CONN_PARAM) {

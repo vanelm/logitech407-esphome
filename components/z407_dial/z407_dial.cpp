@@ -267,6 +267,15 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
                a.attr_handle, a.service_handle, a.char_uuid.len);
       if (a.status == ESP_GATT_OK) {
         auto got = esp32_ble::ESPBTUUID::from_uuid(a.char_uuid);
+        if (a.char_uuid.len == ESP_UUID_LEN_128) {
+          const uint8_t *u = a.char_uuid.uuid.uuid128;
+          ESP_LOGI(TAG,
+                   "  uuid128 LE=%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                   u[15], u[14], u[13], u[12], u[11], u[10], u[9], u[8], u[7], u[6], u[5], u[4],
+                   u[3], u[2], u[1], u[0]);
+        } else if (a.char_uuid.len == ESP_UUID_LEN_16) {
+          ESP_LOGI(TAG, "  uuid16=0x%04X", a.char_uuid.uuid.uuid16);
+        }
         if (got == esp32_ble::ESPBTUUID::from_raw(RESPONSE_UUID)) {
           this->response_handle_ = a.attr_handle;
           ESP_LOGI(TAG, "  → response value handle 0x%04X (want 0x0008 on real speaker)",
