@@ -131,7 +131,8 @@ Chimes (`0x8501` / `0x8502` / `0x8503`) expose as `on_sound_1` / `on_sound_2` / 
 4. Put the dial in pairing mode (or factory-reset it). Expect connect → open ATT (no SMP) → CCCD → `0x8405`/`0x8400` → `Ready`. `Z407 Dial Connected` turns on. Diagnostic entity **Z407 Dial BT MAC** shows the address in ADV (spoof or native).
 5. After ~5 minutes idle the dial disconnects; the next gesture reconnects (advertising resumes automatically).
 
-**Sniffer note (2026-12-12):** stock dial↔speaker has **no LE encryption / bonding** — plaintext ATT only. Emulator must not call `esp_ble_set_encryption` or enable ESPHome `pairing_enabled` / `auth_req_mode: bond`. Details: [`logi-z407-reverse-engineering/doc/SnifferFindings.md`](logi-z407-reverse-engineering/doc/SnifferFindings.md).
+**Protocol / sniffer findings** (open ATT, GATT map, ADV bytes, FDC2 16-bit trap, Crowley wall):  
+[`logi-z407-reverse-engineering/doc/SnifferFindings.md`](logi-z407-reverse-engineering/doc/SnifferFindings.md) — do **not** enable `pairing_enabled` / `auth_req_mode: bond`.
 
 This is **not** a MITM proxy: dial commands go to HA only. Speaker volume still goes through `z407_controller`.
 
