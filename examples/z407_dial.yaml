@@ -129,12 +129,23 @@ light:
     name: "Onboard LED"
     output: yellow_led_out
 
-# Instant events in HA (better than a button for dial chimes)
+# Visible in HA device card + Logbook
 event:
   - platform: template
-    id: dial_sound_event
-    name: "Z407 Dial Sound"
+    id: dial_command_event
+    name: "Z407 Dial Command"
     event_types:
+      - volume_up
+      - volume_down
+      - play_pause
+      - next_track
+      - previous_track
+      - bass_up
+      - bass_down
+      - input_aux
+      - input_usb
+      - input_bluetooth
+      - bluetooth_pair
       - sound_1
       - sound_2
       - sound_3
@@ -147,6 +158,17 @@ script:
       - light.turn_on: onboard_led
       - delay: 120ms
       - light.turn_off: onboard_led
+  - id: dial_show_command
+    parameters:
+      cmd: string
+    mode: queued
+    then:
+      - text_sensor.template.publish:
+          id: dial_last_command
+          state: !lambda "return cmd;"
+      - event.trigger:
+          id: dial_command_event
+          event_type: !lambda "return cmd;"
 
 external_components:
   - source:
@@ -164,26 +186,41 @@ z407_dial:
   # without clashing. After flash: factory-reset / pairing-mode dial; no BLE bond needed.
   spoof_bt_mac: "D3:81:93:94:8F:0F"
   on_volume_up:
+    - script.execute:
+        id: dial_show_command
+        cmd: volume_up
     - homeassistant.action:
         action: media_player.volume_up
         data:
           entity_id: ${media_player}
   on_volume_down:
+    - script.execute:
+        id: dial_show_command
+        cmd: volume_down
     - homeassistant.action:
         action: media_player.volume_down
         data:
           entity_id: ${media_player}
   on_play_pause:
+    - script.execute:
+        id: dial_show_command
+        cmd: play_pause
     - homeassistant.action:
         action: media_player.media_play_pause
         data:
           entity_id: ${media_player}
   on_next_track:
+    - script.execute:
+        id: dial_show_command
+        cmd: next_track
     - homeassistant.action:
         action: media_player.media_next_track
         data:
           entity_id: ${media_player}
   on_previous_track:
+    - script.execute:
+        id: dial_show_command
+        cmd: previous_track
     - homeassistant.action:
         action: media_player.media_previous_track
         data:
@@ -191,45 +228,54 @@ z407_dial:
 
   # After ~2s hold on dial: mode-switch chime (0x8502) then rotate = bass
   on_bass_up:
-    - logger.log: "Dial: bass up"
+    - script.execute:
+        id: dial_show_command
+        cmd: bass_up
   on_bass_down:
-    - logger.log: "Dial: bass down"
+    - script.execute:
+        id: dial_show_command
+        cmd: bass_down
 
   # Chimes the dial asks the "speaker" to play (no speaker here — blink LED + HA event)
   on_sound_1:
-    - logger.log: "Dial: sound 1 (failure/disconnect)"
     - script.execute: blink_onboard
-    - event.trigger:
-        id: dial_sound_event
-        event_type: sound_1
+    - script.execute:
+        id: dial_show_command
+        cmd: sound_1
   on_sound_2:
-    - logger.log: "Dial: sound 2 (mode switch / bass enter-exit)"
     - script.execute: blink_onboard
+    - script.execute:
+        id: dial_show_command
+        cmd: sound_2
     - event.trigger:
-        id: dial_sound_event
-        event_type: sound_2
-    - event.trigger:
-        id: dial_sound_event
+        id: dial_command_event
         event_type: bass_mode
   on_sound_3:
-    - logger.log: "Dial: sound 3 (connection)"
     - script.execute: blink_onboard
-    - event.trigger:
-        id: dial_sound_event
-        event_type: sound_3
+    - script.execute:
+        id: dial_show_command
+        cmd: sound_3
 
   # Bottom BT button (long-press on dial → pairing mode)
   on_bluetooth_pair:
-    - logger.log: "Dial: Bluetooth pair button"
+    - script.execute:
+        id: dial_show_command
+        cmd: bluetooth_pair
 
   # Bottom wired-input button cycles AUX (purple LED) / USB (white LED).
   # Emulator also sends CF05/CF06 so the dial LED updates.
   on_input_aux:
-    - logger.log: "Dial: input AUX (LED purple)"
+    - script.execute:
+        id: dial_show_command
+        cmd: input_aux
   on_input_usb:
-    - logger.log: "Dial: input USB (LED white)"
+    - script.execute:
+        id: dial_show_command
+        cmd: input_usb
   on_input_bluetooth:
-    - logger.log: "Dial: input Bluetooth (LED blue)"
+    - script.execute:
+        id: dial_show_command
+        cmd: input_bluetooth
 
 binary_sensor:
   - platform: z407_dial
@@ -240,6 +286,10 @@ text_sensor:
   - platform: z407_dial
     bt_mac:
       name: "Z407 Dial BT MAC"
+  - platform: template
+    id: dial_last_command
+    name: "Z407 Dial Last Command"
+    icon: mdi:knob
 
 button:
   - platform: restart
