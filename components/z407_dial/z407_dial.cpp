@@ -13,6 +13,8 @@
 #include "esp_mac.h"
 #endif
 
+extern "C" void z407_fix_fdc2_gatt_db(void);
+
 #ifdef USE_ESP32
 
 namespace esphome {
@@ -198,12 +200,16 @@ void Z407Dial::strip_device_information_service_() {
   if (server->get_service(dis_uuid) == nullptr) {
     this->dis_stripped_ = true;
     ESP_LOGI(TAG, "GATT 0x180A already absent (table matches real speaker: 0x1800+0xFDC2)");
+    z407_fix_fdc2_gatt_db();
     return;
   }
 
   server->remove_service(dis_uuid);
   this->dis_stripped_ = true;
   ESP_LOGI(TAG, "Removed GATT 0x180A — dial should only see GAP + FDC2");
+  // ESPHome registers 0xFDC2 via from_uint32 → 128-bit / e_hdl=0xFFFF on the wire.
+  // Stock returns 16-bit FDC2 with end=0x000B; clamp DB before the dial discovers.
+  z407_fix_fdc2_gatt_db();
 #ifdef USE_Z407_SPOOF_BT_MAC
   // remove_service can poke ESPHome into PUBLIC refresh — re-enter RANDOM path.
   this->advertising_held_ = false;
@@ -224,6 +230,7 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
       memcpy(this->peer_bda_, c.remote_bda, sizeof(esp_bd_addr_t));
       // Do NOT remove_bond here — Bluedroid tears the ACL down (HCI disconnect 0x13)
       // and the dial reconnect-storms. Bonds are wiped once at setup only.
+      z407_fix_fdc2_gatt_db();  // before dial's Read By Group
       ESP_LOGI(TAG, "GATTS CONNECT peer=%s conn=%u role=%u — open ATT", addr, c.conn_id,
                c.link_role);
       break;

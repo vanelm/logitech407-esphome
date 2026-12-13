@@ -33,21 +33,49 @@ void __wrap_gatt_profile_db_init(void) {
   esp_rom_printf("[z407_handles] skip 0x1801 (gatt_profile_db_init)\n");
 }
 
-// Bluetooth base UUID — used to detect 128-bit expansions of 16-bit aliases.
-static bool z407_is_bt_base_16_(const tBT_UUID *u, UINT16 uuid16) {
-  // 0000XXXX-0000-1000-8000-00805f9b34fb stored little-endian in uu.uuid128
-  static const UINT8 base[16] = {0xfb, 0x34, 0x9b, 0x5f, 0x80, 0x00, 0x00, 0x80,
-                                 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-  if (u == NULL || u->len != LEN_UUID_128)
+// ESPHome parse_uuid(0xFDC2) uses from_uint32 → LEN_UUID_32, which Bluedroid
+// expands to 128-bit base UUID on the wire. Stock speaker uses 16-bit 0xFDC2.
+static bool z407_uuid_is_fdc2_(const tBT_UUID *u) {
+  if (u == NULL)
     return false;
-  for (int i = 0; i < 16; i++) {
-    if (i == 12 || i == 13)
-      continue;  // 16-bit alias lives at bytes 12-13 LE
-    if (u->uu.uuid128[i] != base[i])
-      return false;
+  if (u->len == LEN_UUID_16)
+    return u->uu.uuid16 == 0xFDC2;
+  if (u->len == LEN_UUID_32)
+    return (u->uu.uuid32 & 0x0000FFFFu) == 0xFDC2;
+  if (u->len == LEN_UUID_128) {
+    // ATT/LE: … c2 fd 00 00 at bytes 12-15 of 0000fdc2-0000-1000-8000-00805f9b34fb
+    const UINT8 *b = u->uu.uuid128;
+    if (b[12] == 0xc2 && b[13] == 0xfd && b[14] == 0x00 && b[15] == 0x00)
+      return true;
+    // Some stacks store UUID-string order (BE) in uuid128
+    if (b[2] == 0xfd && b[3] == 0xc2)
+      return true;
   }
-  UINT16 got = (UINT16) u->uu.uuid128[12] | ((UINT16) u->uu.uuid128[13] << 8);
-  return got == uuid16;
+  return false;
+}
+
+// Clamp FDC2 end handle after attrs are populated (CreateService alone still
+// left e_hdl=0xFFFF on ESP-IDF 5.5 / control-pairing-003).
+void z407_fix_fdc2_gatt_db(void) {
+  for (int i = 0; i < GATT_MAX_SR_PROFILES; i++) {
+    tGATT_SR_REG *r = &gatt_cb.sr_reg[i];
+    if (!r->in_use || r->s_hdl != 6)
+      continue;
+    esp_rom_printf("[z407_handles] fix FDC2 sr_reg[%d] e_hdl %u → 0x000B\n", i,
+                   (unsigned) r->e_hdl);
+    r->e_hdl = 0x000B;
+    if (r->p_db != NULL)
+      r->p_db->end_handle = 0x000B;
+  }
+  for (int i = 0; i < GATT_MAX_SR_PROFILES; i++) {
+    tGATT_HDL_LIST_ELEM *h = &gatt_cb.hdl_list[i];
+    if (!h->in_use || h->asgn_range.s_handle != 6)
+      continue;
+    esp_rom_printf("[z407_handles] fix FDC2 hdl_list[%d] e_handle %u → 0x000B\n", i,
+                   (unsigned) h->asgn_range.e_handle);
+    h->asgn_range.e_handle = 0x000B;
+    h->svc_db.end_handle = 0x000B;
+  }
 }
 
 UINT16 __wrap_GATTS_CreateService(tGATT_IF gatt_if, tBT_UUID *p_svc_uuid, UINT16 svc_inst,
@@ -60,15 +88,12 @@ UINT16 __wrap_GATTS_CreateService(tGATT_IF gatt_if, tBT_UUID *p_svc_uuid, UINT16
     num_handles = 5;
   }
   // Real speaker Read By Group: GAP 1-5 + FDC2 6-B as *16-bit* UUIDs in one PDU.
-  // ESPHome registers 0xFDC2 as 128-bit base form and reserves a huge handle range
-  // → sniffer shows end=0xFFFF / 128-bit FDC2; dial finishes char discovery then
-  // never writes CCCD@9 (control-pairing-002). Force 16-bit + exactly 6 handles.
-  if (p_svc_uuid != NULL &&
-      ((p_svc_uuid->len == LEN_UUID_16 && p_svc_uuid->uu.uuid16 == 0xFDC2) ||
-       z407_is_bt_base_16_(p_svc_uuid, 0xFDC2))) {
+  // control-pairing-003: still 128-bit / end=0xFFFF because YAML 0xFDC2 → uint32.
+  if (z407_uuid_is_fdc2_(p_svc_uuid)) {
+    esp_rom_printf("[z407_handles] FDC2 CreateService len=%u num=%u → 16-bit/6\n",
+                   p_svc_uuid ? (unsigned) p_svc_uuid->len : 0, (unsigned) num_handles);
     p_svc_uuid->len = LEN_UUID_16;
     p_svc_uuid->uu.uuid16 = 0xFDC2;
-    esp_rom_printf("[z407_handles] FDC2 CreateService %u → 6 (16-bit)\n", (unsigned) num_handles);
     num_handles = 6;
   }
   return __real_GATTS_CreateService(gatt_if, p_svc_uuid, svc_inst, num_handles, is_pri);
@@ -130,5 +155,9 @@ UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
   return __real_GATTS_AddCharacteristic(service_handle, p_char_uuid, perm, property, attr_val,
                                         control);
 }
+
+#else   // !USE_Z407_DIAL_BLUEDROID_HANDLES
+
+void z407_fix_fdc2_gatt_db(void) {}
 
 #endif  // USE_Z407_DIAL_BLUEDROID_HANDLES
