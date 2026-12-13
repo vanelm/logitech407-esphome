@@ -33,17 +33,10 @@ esp32:
     type: esp-idf
 
 logger:
-  level: VERBOSE
+  level: INFO
   logs:
-    z407_dial: VERBOSE
-    esp32_ble_server: VERBOSE
-    esp32_ble_server.characteristic: VERBOSE
-    esp32_ble_server.descriptor: VERBOSE
-    esp32_ble_server.service: VERBOSE
-    esp32_ble: VERBOSE
-    # Bluedroid stack (CCCD / GATT writes show up here)
-    bt_gatt: VERBOSE
-    # bt_smp unused on stock path (open ATT); leave quiet unless debugging security
+    z407_dial: INFO
+    # Set DEBUG on z407_dial / bt_gatt when chasing ATT handles or ADV races.
 
 api:
   encryption:

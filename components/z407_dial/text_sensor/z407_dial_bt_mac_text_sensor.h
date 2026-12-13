@@ -2,7 +2,6 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/text_sensor/text_sensor.h"
-#include "../z407_dial.h"
 
 #include <cstdio>
 
@@ -16,8 +15,6 @@ namespace z407_dial {
 /** Diagnostic text sensor: current Bluetooth public/random address (ESP_MAC_BT). */
 class Z407DialBtMacTextSensor : public text_sensor::TextSensor, public Component {
  public:
-  void set_parent(Z407Dial *parent) { this->parent_ = parent; }
-
   void setup() override {
 #ifdef USE_ESP32
     uint8_t mac[6] = {};
@@ -37,9 +34,6 @@ class Z407DialBtMacTextSensor : public text_sensor::TextSensor, public Component
   float get_setup_priority() const override { return setup_priority::AFTER_BLUETOOTH; }
 
   void dump_config() override { LOG_TEXT_SENSOR("", "Z407 Dial BT MAC", this); }
-
- protected:
-  Z407Dial *parent_{nullptr};
 };
 
 }  // namespace z407_dial

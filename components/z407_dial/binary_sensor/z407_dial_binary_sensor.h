@@ -14,7 +14,6 @@ class Z407DialBinarySensor : public binary_sensor::BinarySensor, public Componen
   void setup() override {
     if (this->parent_ == nullptr)
       return;
-    this->parent_->register_connected_sensor(this);
     this->parent_->add_on_state_callback([this](DialState state) {
       this->update_from_parent_(state);
     });

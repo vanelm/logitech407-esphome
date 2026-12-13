@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <span>
 #include <string>
-#include <vector>
 
 #ifdef USE_ESP32
 
@@ -26,8 +25,6 @@ enum class DialState {
   READY,
 };
 
-class Z407DialBinarySensor;
-
 /**
  * Protocol handler for a stock Z407 dial.
  *
@@ -35,9 +32,8 @@ class Z407DialBinarySensor;
  * (advertise: true) so advertising is owned by ESPHome's static service path.
  * This component wires writes/notifies and maps commands to triggers.
  *
- * Sniffer (2026-12-12, dial factory-reset ↔ real speaker): open ATT only —
- * no SMP / LL_ENC. Need speaker-like ADV + GATT handles (GAP 1–5, FDC2 6–B),
- * then CCCD @9 → 0x8405 → 0x8400. Do NOT call esp_ble_set_encryption.
+ * Stock dial↔speaker: open ATT only — no SMP / LL_ENC. Need speaker-like ADV +
+ * GATT handles (GAP 1–5, FDC2 6–B), then CCCD @9 → 0x8405 → 0x8400.
  */
 class Z407Dial : public Component {
  public:
@@ -45,7 +41,6 @@ class Z407Dial : public Component {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_BLUETOOTH; }
 
-  // Registered via esp32_ble.register_gatts_event_handler — raw ATT visibility
   void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
                            esp_ble_gatts_cb_param_t *param);
   void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param);
@@ -56,23 +51,12 @@ class Z407Dial : public Component {
   void set_response_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
     this->response_char_ = characteristic;
   }
-  // Optional FFC0 path (0xFFC1 write / 0xFFC2 notify) — same protocol bytes as FDC2
-  void set_alt_command_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
-    this->alt_command_char_ = characteristic;
-  }
-  void set_alt_response_characteristic(esp32_ble_server::BLECharacteristic *characteristic) {
-    this->alt_response_char_ = characteristic;
-  }
 
   DialState get_state() const { return this->state_; }
   bool is_ready() const { return this->state_ == DialState::READY; }
   bool is_dial_connected() const {
     return this->state_ == DialState::CONNECTED || this->state_ == DialState::HANDSHAKING ||
            this->state_ == DialState::READY;
-  }
-
-  void register_connected_sensor(Z407DialBinarySensor *sensor) {
-    this->connected_sensor_ = sensor;
   }
 
   void add_on_volume_up_callback(std::function<void()> &&cb) {
@@ -142,18 +126,16 @@ class Z407Dial : public Component {
 
   enum class AdvPhase : uint8_t {
     IDLE = 0,
-    INSTALL_PAYLOAD,   // ESPHome advertising_start (PUBLIC, payload only)
-    STOP_FOR_RAND,     // waiting ADV_STOP after payload install
-    SET_RAND,          // set_rand queued; ESPHome drops evt 19 — use timeout
-    SET_ADV_RAW,       // speaker raw ADV + empty scan rsp
-    START_RANDOM,      // waiting ADV_START with BLE_ADDR_TYPE_RANDOM
-    RUNNING,           // sniffer should show 'random'
+    INSTALL_PAYLOAD,  // ESPHome advertising_start (PUBLIC, payload only)
+    STOP_FOR_RAND,    // waiting ADV_STOP after payload install
+    SET_RAND,         // set_rand queued; ESPHome drops evt 19 — use timeout
+    SET_ADV_RAW,      // speaker raw ADV + empty scan rsp
+    START_RANDOM,     // waiting ADV_START with BLE_ADDR_TYPE_RANDOM
+    RUNNING,          // sniffer should show 'random'
   };
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
   esp32_ble_server::BLECharacteristic *response_char_{nullptr};
-  esp32_ble_server::BLECharacteristic *alt_command_char_{nullptr};
-  esp32_ble_server::BLECharacteristic *alt_response_char_{nullptr};
 
   DialState state_{DialState::IDLE};
   AdvPhase adv_phase_{AdvPhase::IDLE};
@@ -161,14 +143,10 @@ class Z407Dial : public Component {
   bool ffc0_uuid_added_{false};
   bool adv_payload_installed_{false};
   bool saw_command_write_{false};
-  bool saw_any_att_{false};
   bool dis_stripped_{false};
   uint16_t response_handle_{0};
   uint16_t command_handle_{0};
   uint16_t response_cccd_handle_{0};
-  esp_bd_addr_t peer_bda_{};
-
-  Z407DialBinarySensor *connected_sensor_{nullptr};
 
   CallbackManager<void()> volume_up_callbacks_;
   CallbackManager<void()> volume_down_callbacks_;

@@ -32,10 +32,10 @@ async def to_code(config):
             '#include "esphome/components/z407_dial/text_sensor/z407_dial_bt_mac_text_sensor.h"'
         )
     )
-    parent = await cg.get_variable(config[CONF_Z407_DIAL_ID])
+    # Depend on z407_dial for setup ordering (MAC after BLE/spoof init).
+    await cg.get_variable(config[CONF_Z407_DIAL_ID])
 
     if CONF_BT_MAC in config:
         conf = config[CONF_BT_MAC]
         sens = await text_sensor.new_text_sensor(conf)
         await cg.register_component(sens, conf)
-        cg.add(sens.set_parent(parent))

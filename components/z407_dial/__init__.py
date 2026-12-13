@@ -26,8 +26,6 @@ MULTI_CONF = False
 
 CONF_COMMAND_CHARACTERISTIC = "command_characteristic"
 CONF_RESPONSE_CHARACTERISTIC = "response_characteristic"
-CONF_ALT_COMMAND_CHARACTERISTIC = "alt_command_characteristic"
-CONF_ALT_RESPONSE_CHARACTERISTIC = "alt_response_characteristic"
 CONF_SPOOF_BT_MAC = "spoof_bt_mac"
 
 CONF_ON_VOLUME_UP = "on_volume_up"
@@ -116,12 +114,6 @@ CONFIG_SCHEMA = cv.All(
                 esp32_ble_server.BLECharacteristic
             ),
             cv.Required(CONF_RESPONSE_CHARACTERISTIC): cv.use_id(
-                esp32_ble_server.BLECharacteristic
-            ),
-            cv.Optional(CONF_ALT_COMMAND_CHARACTERISTIC): cv.use_id(
-                esp32_ble_server.BLECharacteristic
-            ),
-            cv.Optional(CONF_ALT_RESPONSE_CHARACTERISTIC): cv.use_id(
                 esp32_ble_server.BLECharacteristic
             ),
             # Speaker was D3:81:93:94:8F:0E — use +1 on the last octet so the
@@ -393,10 +385,9 @@ async def to_code(config):
         # ADV must use RANDOM own_addr + esp_ble_gap_set_rand_addr (see z407_dial.cpp).
         add_src_cmake(_Z407_RANDOM_ADDR_CMAKE)
 
-    # Bluedroid traces — CCCD/value writes show up under GATT/SMP
+    # Stock path is open ATT — GATT/GAP traces are enough; no SMP.
     esp32_ble.register_bt_logger(
         esp32_ble.BTLoggers.GATT,
-        esp32_ble.BTLoggers.SMP,
         esp32_ble.BTLoggers.GAP,
     )
 
@@ -404,7 +395,6 @@ async def to_code(config):
     await cg.register_component(var, config)
 
     ble = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
-    # Raw ATT + connect BDA (needed to kick encryption like the real speaker)
     esp32_ble.register_gatts_event_handler(ble, var)
     esp32_ble.register_gap_event_handler(ble, var)
 
@@ -412,12 +402,6 @@ async def to_code(config):
     response_char = await cg.get_variable(config[CONF_RESPONSE_CHARACTERISTIC])
     cg.add(var.set_command_characteristic(command_char))
     cg.add(var.set_response_characteristic(response_char))
-    if CONF_ALT_COMMAND_CHARACTERISTIC in config:
-        alt_cmd = await cg.get_variable(config[CONF_ALT_COMMAND_CHARACTERISTIC])
-        cg.add(var.set_alt_command_characteristic(alt_cmd))
-    if CONF_ALT_RESPONSE_CHARACTERISTIC in config:
-        alt_resp = await cg.get_variable(config[CONF_ALT_RESPONSE_CHARACTERISTIC])
-        cg.add(var.set_alt_response_characteristic(alt_resp))
 
     # Trigger classes live in automation.h (external component include path)
     cg.add_global(
