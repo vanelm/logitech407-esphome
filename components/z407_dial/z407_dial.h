@@ -116,12 +116,14 @@ class Z407Dial : public Component {
   void dispatch_command_(uint16_t command);
   void set_state_(DialState state);
   void ensure_advertising_();
+  void kick_advertising_(const char *why);
   void strip_device_information_service_();
   void prepare_adv_payload_();
   void begin_stop_for_rand_(const char *why);
   void install_speaker_adv_raw_();
   void start_random_advertising_();
   void request_set_rand_addr_();
+  void set_adv_phase_(AdvPhase phase);
   static std::string format_hex_(std::span<const uint8_t> data);
 
   enum class AdvPhase : uint8_t {
@@ -139,6 +141,7 @@ class Z407Dial : public Component {
 
   DialState state_{DialState::IDLE};
   AdvPhase adv_phase_{AdvPhase::IDLE};
+  uint32_t adv_phase_since_ms_{0};
   bool advertising_held_{false};
   bool ffc0_uuid_added_{false};
   bool adv_payload_installed_{false};

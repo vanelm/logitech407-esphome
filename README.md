@@ -130,6 +130,7 @@ Chimes (`0x8501` / `0x8502` / `0x8503`) expose as `on_sound_1` / `on_sound_2` / 
 3. In Home Assistant, allow the dial ESP to perform actions (ESPHome device → Configure → Allow device to perform home assistant actions).
 4. Put the dial in pairing mode (or factory-reset it). Expect connect → open ATT (no SMP) → CCCD → `0x8405`/`0x8400` → `Ready`. `Z407 Dial Connected` turns on. Diagnostic entity **Z407 Dial BT MAC** shows the address in ADV (spoof or native).
 5. After ~5 minutes idle the dial disconnects; the next gesture reconnects (advertising resumes automatically).
+6. After a power cycle, wait a few seconds and turn the dial — it only reconnects on a gesture. On XIAO ESP32C6 the RF switch pins must be driven (see the example); without them BLE ads are weak and a charger-only boot can look “dead” until a USB reset.
 
 **Protocol / sniffer findings** (open ATT, GATT map, ADV bytes, FDC2 16-bit trap, Crowley wall):  
 [`logi-z407-reverse-engineering/doc/SnifferFindings.md`](logi-z407-reverse-engineering/doc/SnifferFindings.md) — do **not** enable `pairing_enabled` / `auth_req_mode: bond`.

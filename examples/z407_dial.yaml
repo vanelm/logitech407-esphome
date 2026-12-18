@@ -109,18 +109,13 @@ esp32_ble_server:
 
 
 # XIAO ESP32C6 yellow user LED (GPIO15, active-low). Red LED is charge-only.
+# Firmware blink only — no light entity (avoids HA Activity spam).
 output:
   - platform: gpio
     id: yellow_led_out
     pin:
       number: GPIO15
       inverted: true
-
-light:
-  - platform: binary
-    id: onboard_led
-    name: "Onboard LED"
-    output: yellow_led_out
 
 # Visible in HA device card + Logbook
 event:
@@ -148,9 +143,9 @@ script:
   - id: blink_onboard
     mode: restart
     then:
-      - light.turn_on: onboard_led
-      - delay: 120ms
-      - light.turn_off: onboard_led
+      - output.turn_on: yellow_led_out
+      - delay: 80ms
+      - output.turn_off: yellow_led_out
   - id: dial_show_command
     parameters:
       cmd: string
@@ -178,6 +173,9 @@ z407_dial:
   # Real speaker BT addr D3:81:93:94:8F:0E — spoof +1 so speaker can stay off/on
   # without clashing. After flash: factory-reset / pairing-mode dial; no BLE bond needed.
   spoof_bt_mac: "D3:81:93:94:8F:0F"
+  # Short yellow LED blink on every dial command (not handshake).
+  on_command:
+    - script.execute: blink_onboard
   on_volume_up:
     - script.execute:
         id: dial_show_command
@@ -229,14 +227,12 @@ z407_dial:
         id: dial_show_command
         cmd: bass_down
 
-  # Chimes the dial asks the "speaker" to play (no speaker here — blink LED + HA event)
+  # Chimes the dial asks the "speaker" to play (no speaker here — HA event; LED via on_command)
   on_sound_1:
-    - script.execute: blink_onboard
     - script.execute:
         id: dial_show_command
         cmd: sound_1
   on_sound_2:
-    - script.execute: blink_onboard
     - script.execute:
         id: dial_show_command
         cmd: sound_2
@@ -244,7 +240,6 @@ z407_dial:
         id: dial_command_event
         event_type: bass_mode
   on_sound_3:
-    - script.execute: blink_onboard
     - script.execute:
         id: dial_show_command
         cmd: sound_3

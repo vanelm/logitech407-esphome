@@ -1,5 +1,6 @@
 #include "z407_dial.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/components/esp32_ble/ble.h"
 #include "esphome/components/esp32_ble/ble_uuid.h"
 
@@ -69,6 +70,7 @@ std::string Z407Dial::format_hex_(std::span<const uint8_t> data) {
 
 void Z407Dial::setup() {
   ESP_LOGCONFIG(TAG, "Setting up Z407 Dial emulator...");
+  this->adv_phase_since_ms_ = millis();
 
   if (esp32_ble_server::global_ble_server == nullptr) {
     ESP_LOGE(TAG, "esp32_ble_server is required but not available");
@@ -115,7 +117,7 @@ void Z407Dial::setup() {
     // ESPHome may restart PUBLIC ADV on disconnect — force RANDOM again.
     this->advertising_held_ = false;
     if (this->adv_phase_ == AdvPhase::RUNNING)
-      this->adv_phase_ = AdvPhase::IDLE;
+      this->set_adv_phase_(AdvPhase::IDLE);
     this->set_timeout("z407_adv_after_disc", 200, [this]() { this->ensure_advertising_(); });
 #endif
   });
@@ -131,12 +133,12 @@ void Z407Dial::setup() {
   // RUNNING; strip it once the server is up so the dial never sees DIS.
   this->set_interval("z407_strip_dis", 200, [this]() { this->strip_device_information_service_(); });
 
-  this->set_interval("z407_adv_wait", 15000, [this]() {
-    if (this->state_ == DialState::IDLE) {
-      this->ensure_advertising_();
-      ESP_LOGD(TAG, "Waiting for dial — ADV phase=%u held=%s",
-               static_cast<unsigned>(this->adv_phase_), YESNO(this->advertising_held_));
-    }
+  this->set_interval("z407_adv_wait", 5000, [this]() {
+    if (this->state_ != DialState::IDLE)
+      return;
+    this->kick_advertising_("idle watchdog");
+    ESP_LOGD(TAG, "Waiting for dial — ADV phase=%u held=%s",
+             static_cast<unsigned>(this->adv_phase_), YESNO(this->advertising_held_));
   });
   // Wrong handle layout never recovers without a rebuild — surface once while silent.
   this->set_interval("z407_conn_wait", 5000, [this]() {
@@ -180,7 +182,7 @@ void Z407Dial::strip_device_information_service_() {
   // remove_service can poke ESPHome into PUBLIC refresh — re-enter RANDOM path.
   this->advertising_held_ = false;
   if (this->adv_phase_ == AdvPhase::RUNNING)
-    this->adv_phase_ = AdvPhase::IDLE;
+    this->set_adv_phase_(AdvPhase::IDLE);
 #endif
   this->ensure_advertising_();
 }
@@ -291,7 +293,7 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
         this->begin_stop_for_rand_("payload installed");
       } else if (this->adv_phase_ == AdvPhase::START_RANDOM) {
         if (st == 0) {
-          this->adv_phase_ = AdvPhase::RUNNING;
+          this->set_adv_phase_(AdvPhase::RUNNING);
           this->advertising_held_ = true;
           ESP_LOGI(TAG, "RANDOM ADV running (nameless, 0xFFC0/0xFDC2 + 0x01DA)");
         } else {
@@ -314,6 +316,11 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
       if (this->adv_phase_ == AdvPhase::STOP_FOR_RAND) {
         this->cancel_timeout("z407_stop_fallback");
         this->request_set_rand_addr_();
+      } else if (this->state_ == DialState::IDLE && this->adv_phase_ == AdvPhase::RUNNING) {
+        // WiFi/ESPHome stopped ads while we thought we were running.
+        this->advertising_held_ = false;
+        this->set_adv_phase_(AdvPhase::IDLE);
+        this->set_timeout("z407_adv_after_stop", 200, [this]() { this->ensure_advertising_(); });
       }
       break;
     }
@@ -343,6 +350,11 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   }
 }
 
+void Z407Dial::set_adv_phase_(AdvPhase phase) {
+  this->adv_phase_ = phase;
+  this->adv_phase_since_ms_ = millis();
+}
+
 void Z407Dial::prepare_adv_payload_() {
   if (esp32_ble::global_ble == nullptr)
     return;
@@ -362,7 +374,7 @@ void Z407Dial::begin_stop_for_rand_(const char *why) {
   this->advertising_held_ = false;
   this->cancel_timeout("z407_after_set_rand");
   this->cancel_timeout("z407_rand_retry");
-  this->adv_phase_ = AdvPhase::STOP_FOR_RAND;
+  this->set_adv_phase_(AdvPhase::STOP_FOR_RAND);
   esp_err_t err = esp_ble_gap_stop_advertising();
   ESP_LOGD(TAG, "stop ADV for rand (%s) → %s", why, esp_err_to_name(err));
   this->set_timeout("z407_stop_fallback", 300, [this]() {
@@ -374,7 +386,7 @@ void Z407Dial::begin_stop_for_rand_(const char *why) {
 
 void Z407Dial::request_set_rand_addr_() {
 #ifdef USE_Z407_SPOOF_BT_MAC
-  this->adv_phase_ = AdvPhase::SET_RAND;
+  this->set_adv_phase_(AdvPhase::SET_RAND);
   this->cancel_timeout("z407_after_set_rand");
   esp_bd_addr_t addr = {
       Z407_SPOOF_BT_MAC_0, Z407_SPOOF_BT_MAC_1, Z407_SPOOF_BT_MAC_2,
@@ -404,7 +416,7 @@ void Z407Dial::install_speaker_adv_raw_() {
       0x09, 0xFF, static_cast<uint8_t>(LOGITECH_COMPANY_ID & 0xFF),
       static_cast<uint8_t>((LOGITECH_COMPANY_ID >> 8) & 0xFF), 0x16, 0x03, 0x00, 0x00, 0x00, 0x00,
   };
-  this->adv_phase_ = AdvPhase::SET_ADV_RAW;
+  this->set_adv_phase_(AdvPhase::SET_ADV_RAW);
   esp_err_t adv_err = esp_ble_gap_config_adv_data_raw(const_cast<uint8_t *>(k_adv), sizeof(k_adv));
   // Empty scan rsp (real speaker: no name / tx power / dup UUIDs).
   static uint8_t k_empty_rsp[] = {0x00};
@@ -421,7 +433,7 @@ void Z407Dial::install_speaker_adv_raw_() {
 void Z407Dial::start_random_advertising_() {
 #ifdef USE_Z407_SPOOF_BT_MAC
   this->cancel_timeout("z407_after_adv_raw");
-  this->adv_phase_ = AdvPhase::START_RANDOM;
+  this->set_adv_phase_(AdvPhase::START_RANDOM);
   esp_ble_adv_params_t p = {};
   p.adv_int_min = 0x20;
   p.adv_int_max = 0x40;
@@ -451,10 +463,14 @@ void Z407Dial::ensure_advertising_() {
     return;  // state machine in progress
 
   if (!this->adv_payload_installed_) {
-    this->adv_phase_ = AdvPhase::INSTALL_PAYLOAD;
+    this->set_adv_phase_(AdvPhase::INSTALL_PAYLOAD);
     this->prepare_adv_payload_();
     esp32_ble::global_ble->advertising_start();
     ESP_LOGD(TAG, "Installing ADV payload via ESPHome (PUBLIC, then switch to RANDOM)");
+    this->set_timeout("z407_install_payload", 800, [this]() {
+      if (this->state_ == DialState::IDLE && this->adv_phase_ == AdvPhase::INSTALL_PAYLOAD)
+        this->kick_advertising_("install payload timeout");
+    });
     return;
   }
 
@@ -469,6 +485,47 @@ void Z407Dial::ensure_advertising_() {
   } else {
     esp32_ble::global_ble->advertising_refresh();
   }
+#endif
+}
+
+void Z407Dial::kick_advertising_(const char *why) {
+  if (this->state_ != DialState::IDLE)
+    return;
+  if (esp32_ble::global_ble == nullptr)
+    return;
+
+#ifdef USE_Z407_SPOOF_BT_MAC
+  const uint32_t age = millis() - this->adv_phase_since_ms_;
+  if (this->adv_phase_ == AdvPhase::RUNNING && this->advertising_held_) {
+    // WiFi scan/connect can silently stop BLE ads. Re-assert RANDOM start;
+    // if the controller is already advertising, start fails and we rebuild.
+    if (age < 20000)
+      return;
+    ESP_LOGW(TAG, "Re-asserting RANDOM ADV (%s)", why);
+    this->advertising_held_ = false;
+    this->set_adv_phase_(AdvPhase::IDLE);
+    this->begin_stop_for_rand_("idle reassert");
+    return;
+  }
+  if (this->adv_phase_ != AdvPhase::IDLE && this->adv_phase_ != AdvPhase::RUNNING && age < 2500)
+    return;  // still in a short transition
+
+  ESP_LOGW(TAG, "ADV not running (phase=%u age=%ums, %s) — restarting",
+           static_cast<unsigned>(this->adv_phase_), static_cast<unsigned>(age), why);
+  this->advertising_held_ = false;
+  this->cancel_timeout("z407_install_payload");
+  this->cancel_timeout("z407_after_set_rand");
+  this->cancel_timeout("z407_after_adv_raw");
+  this->cancel_timeout("z407_stop_fallback");
+  this->cancel_timeout("z407_rand_retry");
+  if (this->adv_payload_installed_) {
+    this->begin_stop_for_rand_(why);
+  } else {
+    this->set_adv_phase_(AdvPhase::IDLE);
+    this->ensure_advertising_();
+  }
+#else
+  this->ensure_advertising_();
 #endif
 }
 
