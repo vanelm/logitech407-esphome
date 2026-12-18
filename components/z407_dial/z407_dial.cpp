@@ -129,10 +129,6 @@ void Z407Dial::setup() {
 
   this->ensure_advertising_();
 
-  // Real speaker GATT is only 0x1800 + 0xFDC2. ESPHome needs 0x180A to reach
-  // RUNNING; strip it once the server is up so the dial never sees DIS.
-  this->set_interval("z407_strip_dis", 200, [this]() { this->strip_device_information_service_(); });
-
   this->set_interval("z407_adv_wait", 5000, [this]() {
     if (this->state_ != DialState::IDLE)
       return;
@@ -148,38 +144,6 @@ void Z407Dial::setup() {
   });
 
   ESP_LOGI(TAG, "Setup complete — open ATT; wait for dial CCCD + 0x8405");
-}
-
-void Z407Dial::strip_device_information_service_() {
-  if (this->dis_stripped_)
-    return;
-  auto *server = esp32_ble_server::global_ble_server;
-  if (server == nullptr || !server->is_running())
-    return;
-
-  auto dis_uuid = esp32_ble::ESPBTUUID::from_uint16(0x180A);
-  if (server->get_service(dis_uuid) == nullptr) {
-    this->dis_stripped_ = true;
-    this->cancel_interval("z407_strip_dis");
-    ESP_LOGI(TAG, "GATT 0x180A already absent");
-    z407_fix_fdc2_gatt_db();
-    return;
-  }
-
-  server->remove_service(dis_uuid);
-  this->dis_stripped_ = true;
-  this->cancel_interval("z407_strip_dis");
-  ESP_LOGI(TAG, "Removed GATT 0x180A — dial should only see GAP + FDC2");
-  // YAML integer 0xFDC2 is from_uint32 → 128-bit / e_hdl=0xFFFF. Quoted "FDC2"
-  // is UUID16. Clamp the FDC2 end handle before the dial discovers either way.
-  z407_fix_fdc2_gatt_db();
-#ifdef USE_Z407_SPOOF_BT_MAC
-  // remove_service can poke ESPHome into PUBLIC refresh — re-enter RANDOM path.
-  this->advertising_held_ = false;
-  if (this->adv_phase_ == AdvPhase::RUNNING)
-    this->set_adv_phase_(AdvPhase::IDLE);
-#endif
-  this->ensure_advertising_();
 }
 
 void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
@@ -507,7 +471,6 @@ void Z407Dial::dump_config() {
   ESP_LOGCONFIG(TAG, "  Handles: response=0x%04X cccd=0x%04X command=0x%04X",
                 this->response_handle_, this->response_cccd_handle_, this->command_handle_);
   ESP_LOGCONFIG(TAG, "  Security: open ATT (no bonding / no encryption)");
-  ESP_LOGCONFIG(TAG, "  DIS 0x180A stripped: %s", YESNO(this->dis_stripped_));
   ESP_LOGCONFIG(TAG, "  Advertising hold: %s phase=%u", YESNO(this->advertising_held_),
                 static_cast<unsigned>(this->adv_phase_));
 #ifdef USE_Z407_SPOOF_BT_MAC

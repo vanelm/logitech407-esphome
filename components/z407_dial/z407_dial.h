@@ -118,7 +118,6 @@ class Z407Dial : public Component {
   void set_state_(DialState state);
   void ensure_advertising_();
   void kick_advertising_(const char *why);
-  void strip_device_information_service_();
   void prepare_adv_payload_();
   void begin_stop_for_rand_(const char *why);
   void install_speaker_adv_raw_();
@@ -145,7 +144,6 @@ class Z407Dial : public Component {
   bool advertising_held_{false};
   bool ffc0_uuid_added_{false};
   bool saw_command_write_{false};
-  bool dis_stripped_{false};
   uint16_t response_handle_{0};
   uint16_t command_handle_{0};
   uint16_t response_cccd_handle_{0};

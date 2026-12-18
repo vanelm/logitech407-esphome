@@ -1,6 +1,6 @@
 // Linker wraps for the Z407 dial GATT server.
-// The dial discovers FDC2 by UUID; handles may sit above a DIS hole after
-// ESPHome creates 0x180A first. Wraps still force FDC2 to 16-bit with a tight
+// The dial discovers FDC2 by UUID; handles sit above 0x180A because ESPHome
+// creates DIS first. Wraps still force FDC2 to 16-bit with a tight
 // end handle (YAML integer 0xFDC2 otherwise becomes 128-bit / e_hdl=0xFFFF
 // and the dial stalls). Quoted YAML "FDC2" is already UUID16. GAP stays
 // Name+PPCP; 0x1801 is omitted.

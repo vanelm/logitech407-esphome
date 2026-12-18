@@ -97,8 +97,8 @@ esp32_ble_server:
           uuid: c2e758b9-0e78-41e0-b0cb-98a593193fc5
           write: true
           write_no_response: true
-    # Minimal DIS so ble_server can reach RUNNING; z407_dial removes 0x180A
-    # right after start so the dial only sees GAP + FDC2 (like the real speaker).
+    # Minimal DIS so ble_server can reach RUNNING. Dial rediscovers FDC2 by UUID
+    # even if 0x180A stays in the table.
     - uuid: 0x180A
       advertise: false
       characteristics:
