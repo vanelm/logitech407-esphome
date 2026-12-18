@@ -170,8 +170,8 @@ void Z407Dial::strip_device_information_service_() {
   this->dis_stripped_ = true;
   this->cancel_interval("z407_strip_dis");
   ESP_LOGI(TAG, "Removed GATT 0x180A — dial should only see GAP + FDC2");
-  // ESPHome registers 0xFDC2 via from_uint32 → 128-bit / e_hdl=0xFFFF on the wire.
-  // Clamp the FDC2 end handle before the dial discovers.
+  // YAML integer 0xFDC2 is from_uint32 → 128-bit / e_hdl=0xFFFF. Quoted "FDC2"
+  // is UUID16. Clamp the FDC2 end handle before the dial discovers either way.
   z407_fix_fdc2_gatt_db();
 #ifdef USE_Z407_SPOOF_BT_MAC
   // remove_service can poke ESPHome into PUBLIC refresh — re-enter RANDOM path.
@@ -288,12 +288,14 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
           ESP_LOGW(TAG, "RANDOM ADV start failed status=%d — retry", st);
           this->begin_stop_for_rand_("start failed");
         }
-      } else if (this->adv_phase_ == AdvPhase::SET_RAND || this->adv_phase_ == AdvPhase::STOP_FOR_RAND ||
-                 this->adv_phase_ == AdvPhase::SET_ADV_RAW) {
-        // ESPHome advertising_refresh() raced us back to PUBLIC — stop again.
-        ESP_LOGW(TAG, "ESPHome restarted ADV during phase=%u — forcing stop",
+      } else if (this->state_ == DialState::IDLE &&
+                 (this->adv_phase_ == AdvPhase::SET_RAND || this->adv_phase_ == AdvPhase::STOP_FOR_RAND ||
+                  this->adv_phase_ == AdvPhase::SET_ADV_RAW || this->adv_phase_ == AdvPhase::RUNNING ||
+                  this->adv_phase_ == AdvPhase::IDLE)) {
+        // ESPHome advertising_refresh() starts PUBLIC and overwrites the speaker payload.
+        ESP_LOGW(TAG, "ESPHome restarted ADV during phase=%u — reclaiming RANDOM",
                  static_cast<unsigned>(this->adv_phase_));
-        this->begin_stop_for_rand_("esphome race");
+        this->begin_stop_for_rand_("esphome public restart");
       }
       break;
     }

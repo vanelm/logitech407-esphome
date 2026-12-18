@@ -68,9 +68,9 @@ FDC2 characteristics:
 
 ### FDC2 UUID length (bring-up trap)
 
-ESPHome YAML `uuid: 0xFDC2` often becomes `from_uint32` → Bluedroid expands to a **128-bit** base UUID with service end handle `0xFFFF`. Stock returns **16-bit** `0xFDC2` with end `0x000B` in one Read By Group PDU.
+ESPHome YAML integer `uuid: 0xFDC2` becomes `from_uint32` → Bluedroid expands to a **128-bit** base UUID with service end handle `0xFFFF`. Quoted `uuid: "FDC2"` is UUID16. Stock returns **16-bit** `0xFDC2` with end `0x000B` in one Read By Group PDU.
 
-With 128-bit / `FFFF`, the dial may finish discovery then never write CCCD `@9` (LED stays dark). Fix: force FDC2 to 16-bit and clamp `e_hdl` / `end_handle` to `0x000B` before discovery (see `z407_dial` Bluedroid wraps + `z407_fix_fdc2_gatt_db()`).
+With 128-bit / `FFFF`, the dial may finish discovery then never write CCCD `@9` (LED stays dark). Fix: declare `"FDC2"` in YAML, keep Bluedroid wraps as backup, and clamp `e_hdl` / `end_handle` before discovery (`z407_fix_fdc2_gatt_db()`).
 
 ## Post-connect sequence (successful link ~866 s in 001)
 

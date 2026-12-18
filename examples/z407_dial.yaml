@@ -83,9 +83,9 @@ esp32_ble_server:
   # Company ID 0x01DA (Logitech) LE + payload seen on the real speaker
   manufacturer_data: [0xDA, 0x01, 0x16, 0x03, 0x00, 0x00, 0x00, 0x00]
   services:
-    # Dial discovers FDC2 by UUID. Absolute handles may shift if ESPHome
-    # creates DIS first; wraps keep FDC2 16-bit with a tight end handle.
-    - uuid: 0xFDC2
+    # Quoted "FDC2" is UUID16 in ESPHome 2026.12. Integer 0xFDC2 becomes
+    # from_uint32 / 128-bit. Dial discovers FDC2 by UUID; handles may shift.
+    - uuid: "FDC2"
       advertise: true
       characteristics:
         # Real props: response READ|NOTIFY|EXT (0x92), command WRITE|WRITE_NR (0x0C)

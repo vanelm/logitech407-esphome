@@ -1,8 +1,9 @@
 // Linker wraps for the Z407 dial GATT server.
 // The dial discovers FDC2 by UUID; handles may sit above a DIS hole after
 // ESPHome creates 0x180A first. Wraps still force FDC2 to 16-bit with a tight
-// end handle (YAML 0xFDC2 otherwise becomes 128-bit / e_hdl=0xFFFF and the
-// dial stalls). GAP stays Name+PPCP; 0x1801 is omitted.
+// end handle (YAML integer 0xFDC2 otherwise becomes 128-bit / e_hdl=0xFFFF
+// and the dial stalls). Quoted YAML "FDC2" is already UUID16. GAP stays
+// Name+PPCP; 0x1801 is omitted.
 // Also force response char props to 0x92 (READ|NOTIFY|EXT) like the real unit.
 //
 // Compiled with USE_Z407_DIAL_BLUEDROID_HANDLES + Bluedroid private includes
@@ -39,7 +40,7 @@ void __wrap_gatt_profile_db_init(void) {
 }
 
 // ESPHome parse_uuid(0xFDC2) uses from_uint32 → LEN_UUID_32, which Bluedroid
-// expands to 128-bit base UUID on the wire. Stock speaker uses 16-bit 0xFDC2.
+// expands to 128-bit. YAML "FDC2" is from_raw → UUID16. Stock uses 16-bit.
 static bool z407_uuid_is_fdc2_(const tBT_UUID *u) {
   if (u == NULL)
     return false;

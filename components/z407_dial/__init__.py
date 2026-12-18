@@ -4,12 +4,14 @@ Z407 Dial Emulator for ESPHome
 Impersonates a Logitech Z407 speaker over BLE so the stock dial can drive
 Home Assistant actions (media_player volume / transport, etc.).
 
-GATT service 0xFDC2 must be declared on esp32_ble_server in YAML with
+GATT service FDC2 must be declared on esp32_ble_server in YAML as the
+16-bit string "FDC2" (integer 0xFDC2 becomes from_uint32 / 128-bit) with
 advertise: true; this component binds to those characteristics.
 
 The dial discovers FDC2 by UUID (re-pair after the stock speaker still works
 when handles are shifted). Linker wraps keep FDC2 16-bit with a tight end
-handle, GAP Name+PPCP, and no 0x1801. Open ATT, no SMP.
+handle, GAP Name+PPCP, and no 0x1801. Open ATT, no SMP. Spoofed ADV uses
+set_rand_addr + BLE_ADDR_TYPE_RANDOM at runtime (no ESPHome source patch).
 """
 import esphome.codegen as cg
 import esphome.config_validation as cv
@@ -146,31 +148,6 @@ CONFIG_SCHEMA = cv.All(
     cv.only_on("esp32"),
 )
 
-# Spoof path: keep ESPHome ADV starts on RANDOM so a refresh cannot flip PUBLIC
-# before z407_dial.cpp reinstalls the speaker payload. One-line replace; if the
-# pattern moves, the runtime set_rand_addr path still runs.
-_Z407_RANDOM_ADDR_CMAKE = r"""
-# z407_dial: BLE_ADDR_TYPE_RANDOM for spoofed speaker MAC
-set(_z407_ble_adv "${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/esp32_ble/ble_advertising.cpp")
-if(EXISTS "${_z407_ble_adv}")
-  file(READ "${_z407_ble_adv}" _z407_ba)
-  if(_z407_ba MATCHES "z407_dial: static random own_addr")
-    message(STATUS "z407_dial: ble_advertising.cpp already patched for RANDOM addr")
-  else()
-    string(REPLACE
-      "this->advertising_params_.own_addr_type = BLE_ADDR_TYPE_PUBLIC;"
-      "this->advertising_params_.own_addr_type = BLE_ADDR_TYPE_RANDOM;  // z407_dial: static random own_addr (match speaker)"
-      _z407_ba_new "${_z407_ba}")
-    if(_z407_ba STREQUAL _z407_ba_new)
-      message(WARNING "z407_dial: ble_advertising.cpp own_addr_type pattern not found")
-    else()
-      file(WRITE "${_z407_ble_adv}" "${_z407_ba_new}")
-      message(STATUS "z407_dial: patched ble_advertising.cpp → BLE_ADDR_TYPE_RANDOM")
-    endif()
-  endif()
-endif()
-"""
-
 # Dial discovers FDC2 by UUID. Wraps fix the 128-bit / e_hdl=0xFFFF trap and
 # keep GAP short. No in-tree edits of ESPHome or ESP-IDF sources.
 _Z407_HANDLES_CMAKE = r"""
@@ -227,7 +204,7 @@ async def to_code(config):
         # Archive + --gc-sections otherwise drop z407_spoof_bt_mac.c (static init only).
         cg.add_build_flag("-Wl,--undefined=z407_spoof_bt_mac_force_link")
         # ADV must use RANDOM own_addr + esp_ble_gap_set_rand_addr (see z407_dial.cpp).
-        add_src_cmake(_Z407_RANDOM_ADDR_CMAKE)
+        # ESPHome advertising_refresh() still starts PUBLIC; z407_dial reclaims RANDOM.
 
     # Stock path is open ATT — GATT/GAP traces are enough; no SMP.
     esp32_ble.register_bt_logger(
