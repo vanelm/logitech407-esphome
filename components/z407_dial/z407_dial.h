@@ -123,7 +123,6 @@ class Z407Dial : public Component {
   void install_speaker_adv_raw_();
   void start_random_advertising_();
   void request_set_rand_addr_();
-  void set_adv_phase_(AdvPhase phase);
   static std::string format_hex_(std::span<const uint8_t> data);
 
   enum class AdvPhase : uint8_t {
@@ -135,6 +134,7 @@ class Z407Dial : public Component {
     START_RANDOM,     // waiting ADV_START with BLE_ADDR_TYPE_RANDOM
     RUNNING,          // sniffer should show 'random'
   };
+  void set_adv_phase_(AdvPhase phase);
 
   esp32_ble_server::BLECharacteristic *command_char_{nullptr};
   esp32_ble_server::BLECharacteristic *response_char_{nullptr};
