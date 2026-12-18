@@ -275,11 +275,7 @@ void Z407Dial::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
       const int st = static_cast<int>(param->adv_start_cmpl.status);
       ESP_LOGD(TAG, "ADV_START_COMPLETE status=%d phase=%u", st,
                static_cast<unsigned>(this->adv_phase_));
-      if (this->adv_phase_ == AdvPhase::INSTALL_PAYLOAD) {
-        // Payload is in the controller; stop before set_rand_addr (BTM rejects while ADV up).
-        this->adv_payload_installed_ = true;
-        this->begin_stop_for_rand_("payload installed");
-      } else if (this->adv_phase_ == AdvPhase::START_RANDOM) {
+      if (this->adv_phase_ == AdvPhase::START_RANDOM) {
         if (st == 0) {
           this->set_adv_phase_(AdvPhase::RUNNING);
           this->advertising_held_ = true;
@@ -445,27 +441,16 @@ void Z407Dial::ensure_advertising_() {
     return;
 
 #ifdef USE_Z407_SPOOF_BT_MAC
-  // Do NOT call prepare_adv_payload_ here when mid-flight or RUNNING — it triggers
-  // ESPHome advertising_refresh() → PUBLIC ADV and races set_rand_addr.
+  // Speaker ADV is raw bytes + static random. Skip ESPHome payload install:
+  // advertising_refresh() starts PUBLIC and we reclaim below.
+  if (!esp32_ble::global_ble->is_active())
+    return;
   if (this->adv_phase_ == AdvPhase::RUNNING && this->advertising_held_)
     return;
   if (this->adv_phase_ != AdvPhase::IDLE && this->adv_phase_ != AdvPhase::RUNNING)
     return;  // state machine in progress
 
-  if (!this->adv_payload_installed_) {
-    this->set_adv_phase_(AdvPhase::INSTALL_PAYLOAD);
-    this->prepare_adv_payload_();
-    esp32_ble::global_ble->advertising_start();
-    ESP_LOGD(TAG, "Installing ADV payload via ESPHome (PUBLIC, then switch to RANDOM)");
-    this->set_timeout("z407_install_payload", 800, [this]() {
-      if (this->state_ == DialState::IDLE && this->adv_phase_ == AdvPhase::INSTALL_PAYLOAD)
-        this->kick_advertising_("install payload timeout");
-    });
-    return;
-  }
-
-  // Payload already in controller but not RUNNING as RANDOM.
-  this->begin_stop_for_rand_("ensure re-enter");
+  this->begin_stop_for_rand_("ensure random adv");
 #else
   this->prepare_adv_payload_();
   if (!this->advertising_held_) {
@@ -481,7 +466,7 @@ void Z407Dial::ensure_advertising_() {
 void Z407Dial::kick_advertising_(const char *why) {
   if (this->state_ != DialState::IDLE)
     return;
-  if (esp32_ble::global_ble == nullptr)
+  if (esp32_ble::global_ble == nullptr || !esp32_ble::global_ble->is_active())
     return;
 
 #ifdef USE_Z407_SPOOF_BT_MAC
@@ -503,17 +488,11 @@ void Z407Dial::kick_advertising_(const char *why) {
   ESP_LOGW(TAG, "ADV not running (phase=%u age=%ums, %s) — restarting",
            static_cast<unsigned>(this->adv_phase_), static_cast<unsigned>(age), why);
   this->advertising_held_ = false;
-  this->cancel_timeout("z407_install_payload");
   this->cancel_timeout("z407_after_set_rand");
   this->cancel_timeout("z407_after_adv_raw");
   this->cancel_timeout("z407_stop_fallback");
   this->cancel_timeout("z407_rand_retry");
-  if (this->adv_payload_installed_) {
-    this->begin_stop_for_rand_(why);
-  } else {
-    this->set_adv_phase_(AdvPhase::IDLE);
-    this->ensure_advertising_();
-  }
+  this->begin_stop_for_rand_(why);
 #else
   this->ensure_advertising_();
 #endif

@@ -29,7 +29,8 @@ enum class DialState {
  * Protocol handler for a stock Z407 dial.
  *
  * GATT service/characteristics are declared in YAML on esp32_ble_server
- * (advertise: true) so advertising is owned by ESPHome's static service path.
+ * (advertise: true). Spoofed ADV is raw speaker bytes on a static random
+ * address; ESPHome PUBLIC refresh is reclaimed at runtime.
  * This component wires writes/notifies and maps commands to triggers.
  *
  * Stock dial↔speaker: open ATT only — no SMP / LL_ENC. Need speaker-like ADV +
@@ -127,8 +128,7 @@ class Z407Dial : public Component {
 
   enum class AdvPhase : uint8_t {
     IDLE = 0,
-    INSTALL_PAYLOAD,  // ESPHome advertising_start (PUBLIC, payload only)
-    STOP_FOR_RAND,    // waiting ADV_STOP after payload install
+    STOP_FOR_RAND,    // waiting ADV_STOP before set_rand_addr
     SET_RAND,         // set_rand queued; ESPHome drops evt 19 — use timeout
     SET_ADV_RAW,      // speaker raw ADV + empty scan rsp
     START_RANDOM,     // waiting ADV_START with BLE_ADDR_TYPE_RANDOM
@@ -144,7 +144,6 @@ class Z407Dial : public Component {
   uint32_t adv_phase_since_ms_{0};
   bool advertising_held_{false};
   bool ffc0_uuid_added_{false};
-  bool adv_payload_installed_{false};
   bool saw_command_write_{false};
   bool dis_stripped_{false};
   uint16_t response_handle_{0};
