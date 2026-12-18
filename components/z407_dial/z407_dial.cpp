@@ -1,5 +1,4 @@
 #include "z407_dial.h"
-#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/components/esp32_ble/ble.h"
 #include "esphome/components/esp32_ble/ble_uuid.h"
@@ -21,39 +20,6 @@ namespace esphome {
 namespace z407_dial {
 
 using namespace z407_protocol;
-
-namespace {
-
-const char *gatts_event_name_(esp_gatts_cb_event_t event) {
-  switch (event) {
-    case ESP_GATTS_CONNECT_EVT:
-      return "CONNECT";
-    case ESP_GATTS_DISCONNECT_EVT:
-      return "DISCONNECT";
-    case ESP_GATTS_READ_EVT:
-      return "READ";
-    case ESP_GATTS_WRITE_EVT:
-      return "WRITE";
-    case ESP_GATTS_EXEC_WRITE_EVT:
-      return "EXEC_WRITE";
-    case ESP_GATTS_MTU_EVT:
-      return "MTU";
-    case ESP_GATTS_CONF_EVT:
-      return "CONF";
-    case ESP_GATTS_ADD_CHAR_EVT:
-      return "ADD_CHAR";
-    case ESP_GATTS_ADD_CHAR_DESCR_EVT:
-      return "ADD_DESCR";
-    case ESP_GATTS_CREATE_EVT:
-      return "CREATE_SVC";
-    case ESP_GATTS_START_EVT:
-      return "START_SVC";
-    default:
-      return nullptr;
-  }
-}
-
-}  // namespace
 
 std::string Z407Dial::format_hex_(std::span<const uint8_t> data) {
   std::string out;
@@ -207,12 +173,8 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
       }
       break;
     }
-    default: {
-      if (const char *name = gatts_event_name_(event)) {
-        ESP_LOGV(TAG, "GATTS %s (event=%d)", name, static_cast<int>(event));
-      }
+    default:
       break;
-    }
   }
 }
 
@@ -435,17 +397,8 @@ void Z407Dial::kick_advertising_(const char *why) {
 
 #ifdef USE_Z407_SPOOF_BT_MAC
   const uint32_t age = millis() - this->adv_phase_since_ms_;
-  if (this->adv_phase_ == AdvPhase::RUNNING && this->advertising_held_) {
-    // WiFi scan/connect can silently stop BLE ads. Re-assert RANDOM start;
-    // if the controller is already advertising, start fails and we rebuild.
-    if (age < 20000)
-      return;
-    ESP_LOGW(TAG, "Re-asserting RANDOM ADV (%s)", why);
-    this->advertising_held_ = false;
-    this->set_adv_phase_(AdvPhase::IDLE);
-    this->begin_stop_for_rand_("idle reassert");
+  if (this->adv_phase_ == AdvPhase::RUNNING && this->advertising_held_)
     return;
-  }
   if (this->adv_phase_ != AdvPhase::IDLE && this->adv_phase_ != AdvPhase::RUNNING && age < 2500)
     return;  // still in a short transition
 

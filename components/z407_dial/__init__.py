@@ -206,12 +206,6 @@ async def to_code(config):
         # ADV must use RANDOM own_addr + esp_ble_gap_set_rand_addr (see z407_dial.cpp).
         # ESPHome advertising_refresh() still starts PUBLIC; z407_dial reclaims RANDOM.
 
-    # Stock path is open ATT — GATT/GAP traces are enough; no SMP.
-    esp32_ble.register_bt_logger(
-        esp32_ble.BTLoggers.GATT,
-        esp32_ble.BTLoggers.GAP,
-    )
-
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 

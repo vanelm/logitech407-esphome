@@ -15,8 +15,6 @@
 
 #include <stdbool.h>
 
-#include "esp_rom_sys.h"
-
 #include "common/bt_target.h"
 #include "gatt_int.h"
 #include "stack/gatt_api.h"
@@ -35,9 +33,7 @@ static UINT16 z407_fdc2_s_hdl_;
 static UINT16 z407_fdc2_e_hdl_;
 
 // Real Z407 has no Generic Attribute service (0x1801).
-void __wrap_gatt_profile_db_init(void) {
-  esp_rom_printf("[z407_handles] skip 0x1801 (gatt_profile_db_init)\n");
-}
+void __wrap_gatt_profile_db_init(void) {}
 
 // ESPHome parse_uuid(0xFDC2) uses from_uint32 → LEN_UUID_32, which Bluedroid
 // expands to 128-bit. YAML "FDC2" is from_raw → UUID16. Stock uses 16-bit.
@@ -69,11 +65,8 @@ void z407_fix_fdc2_gatt_db(void) {
     tGATT_SR_REG *r = &gatt_cb.sr_reg[i];
     if (!r->in_use || r->s_hdl != z407_fdc2_s_hdl_)
       continue;
-    if (r->e_hdl != z407_fdc2_e_hdl_) {
-      esp_rom_printf("[z407_handles] fix FDC2 sr_reg[%d] e_hdl %u → 0x%04X\n", i,
-                     (unsigned) r->e_hdl, (unsigned) z407_fdc2_e_hdl_);
+    if (r->e_hdl != z407_fdc2_e_hdl_)
       r->e_hdl = z407_fdc2_e_hdl_;
-    }
     if (r->p_db != NULL)
       r->p_db->end_handle = z407_fdc2_e_hdl_;
   }
@@ -81,10 +74,6 @@ void z407_fix_fdc2_gatt_db(void) {
     tGATT_HDL_LIST_ELEM *h = &gatt_cb.hdl_list[i];
     if (!h->in_use || h->asgn_range.s_handle != z407_fdc2_s_hdl_)
       continue;
-    if (h->asgn_range.e_handle != z407_fdc2_e_hdl_) {
-      esp_rom_printf("[z407_handles] fix FDC2 hdl_list[%d] e_handle %u → 0x%04X\n", i,
-                     (unsigned) h->asgn_range.e_handle, (unsigned) z407_fdc2_e_hdl_);
-    }
     h->asgn_range.e_handle = z407_fdc2_e_hdl_;
     h->svc_db.end_handle = z407_fdc2_e_hdl_;
   }
@@ -95,15 +84,11 @@ UINT16 __wrap_GATTS_CreateService(tGATT_IF gatt_if, tBT_UUID *p_svc_uuid, UINT16
   // Always clamp GAP to 5 handles (svc + name + ppcp) — stock Bluedroid
   // asks for GAP_MAX_ATTR_NUM and then also adds pref-conn / addr-resolution.
   // 0x1800 — do not use UUID_SERVCLASS_GAP_SERVER (not in the private headers we get).
-  if (p_svc_uuid != NULL && p_svc_uuid->len == LEN_UUID_16 && p_svc_uuid->uu.uuid16 == 0x1800) {
-    esp_rom_printf("[z407_handles] GAP CreateService %u → 5\n", (unsigned) num_handles);
+  if (p_svc_uuid != NULL && p_svc_uuid->len == LEN_UUID_16 && p_svc_uuid->uu.uuid16 == 0x1800)
     num_handles = 5;
-  }
-  // Real speaker Read By Group: GAP 1-5 + FDC2 6-B as *16-bit* UUIDs in one PDU.
-  // control-pairing-003: still 128-bit / end=0xFFFF because YAML 0xFDC2 → uint32.
+  // Real speaker Read By Group: GAP 1-5 + FDC2 as *16-bit* UUIDs.
+  // Integer YAML 0xFDC2 still becomes 128-bit / end=0xFFFF without this wrap.
   if (z407_uuid_is_fdc2_(p_svc_uuid)) {
-    esp_rom_printf("[z407_handles] FDC2 CreateService len=%u num=%u → 16-bit/6\n",
-                   p_svc_uuid ? (unsigned) p_svc_uuid->len : 0, (unsigned) num_handles);
     p_svc_uuid->len = LEN_UUID_16;
     p_svc_uuid->uu.uuid16 = 0xFDC2;
     num_handles = 6;
@@ -113,8 +98,6 @@ UINT16 __wrap_GATTS_CreateService(tGATT_IF gatt_if, tBT_UUID *p_svc_uuid, UINT16
       p_svc_uuid->uu.uuid16 == 0xFDC2) {
     z407_fdc2_s_hdl_ = s_hdl;
     z407_fdc2_e_hdl_ = (UINT16) (s_hdl + 5);
-    esp_rom_printf("[z407_handles] FDC2 handles 0x%04X-0x%04X\n", (unsigned) z407_fdc2_s_hdl_,
-                   (unsigned) z407_fdc2_e_hdl_);
   }
   return s_hdl;
 }
@@ -123,7 +106,6 @@ void __wrap_gap_attr_db_init(void) {
   gatt_cb.hdl_cfg.gatt_start_hdl = 50;
   gatt_cb.hdl_cfg.gap_start_hdl = 1;
   gatt_cb.hdl_cfg.app_start_hdl = 6;
-  esp_rom_printf("[z407_handles] gap_attr_db_init gap=1 app=6 gatt=50\n");
 
   z407_gap5_ = true;
   __real_gap_attr_db_init();
@@ -147,17 +129,10 @@ UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
       tBT_UUID ppcp;
       ppcp.len = LEN_UUID_16;
       ppcp.uu.uuid16 = GATT_UUID_GAP_PREF_CONN_PARAM;
-      UINT16 ph =
-          __real_GATTS_AddCharacteristic(service_handle, &ppcp, GATT_PERM_READ,
-                                         GATT_CHAR_PROP_BIT_READ, NULL, NULL);
-      esp_rom_printf("[z407_handles] GAP Name props=0x0A + PPCP (ppcp_add=%u)\n", (unsigned) ph);
+      __real_GATTS_AddCharacteristic(service_handle, &ppcp, GATT_PERM_READ, GATT_CHAR_PROP_BIT_READ,
+                                     NULL, NULL);
       return h;
     }
-    if (u == GATT_UUID_GAP_PREF_CONN_PARAM) {
-      esp_rom_printf("[z407_handles] skip GAP PPCP (already forced after Name)\n");
-      return 0;
-    }
-    esp_rom_printf("[z407_handles] skip GAP char uuid=0x%04x\n", (unsigned) u);
     return 0;
   }
 
@@ -169,8 +144,6 @@ UINT16 __wrap_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
       (property & GATT_CHAR_PROP_BIT_WRITE) == 0 &&
       (property & GATT_CHAR_PROP_BIT_WRITE_NR) == 0) {
     property = (tGATT_CHAR_PROP) (property | GATT_CHAR_PROP_BIT_EXT_PROP);
-    esp_rom_printf("[z407_handles] FDC2 response props → 0x%02x (want 0x92)\n",
-                   (unsigned) property);
   }
   return __real_GATTS_AddCharacteristic(service_handle, p_char_uuid, perm, property, attr_val,
                                         control);

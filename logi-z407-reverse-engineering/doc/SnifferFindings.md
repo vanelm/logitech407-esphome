@@ -88,7 +88,7 @@ Earlier CONNECT_IND attempts in the same pcap had no ATT (aborted pairing tries)
 1. Advertise like the speaker (mfg `0x01DA`, UUIDs `FFC0`+`FDC2`, flags `0x0A`, no Complete Local Name).
 2. Spoof BT MAC near the real speaker (`…:8F:0F` is fine if the real unit is off / not advertising).
 3. Address type must be **static random**, not `public`.
-4. Expose GAP `1–5` (Name+PPCP) + FDC2 `6–B` as **16-bit** (resp `8`, CCCD `9`, cmd `B`).
+4. Keep FDC2 **16-bit** with a tight end handle. Stock handles are GAP `1–5` + FDC2 `6–B`; the emulator may sit FDC2 above ESPHome DIS (`0x180A`) — the dial rediscovers by UUID.
 5. **Do not** enable SMP / bonding / `esp_ble_set_encryption`.
 6. Wipe leftover bonds **once at setup** only — calling `esp_ble_remove_bond_device` on CONNECT tears the ACL (HCI `0x13`) and the dial reconnect-storms.
 7. Answer CCCD + `8405`/`8400` as above (`D40501`, then `D40002`).

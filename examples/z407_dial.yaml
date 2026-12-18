@@ -10,7 +10,7 @@
 # Bring-up:
 # 1. Keep your speaker-controller ESP connected to the real Z407 (so the
 #    speakers stop advertising FDC2), OR power the speakers off.
-# 2. Flash this config; logs should show "Z407 speaker service RUNNING".
+# 2. Flash this config; logs should show "RANDOM ADV running".
 # 3. Pairing-mode or factory-reset dial. Expect CONNECTED → open ATT → CCCD → 8405/8400 → Ready.
 # 4. Rotate / click; HA media_player should react.
 # 5. After ~5 minutes idle the dial disconnects; the next gesture reconnects.
