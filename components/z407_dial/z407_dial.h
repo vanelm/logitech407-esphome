@@ -33,7 +33,7 @@ enum class DialState {
  * This component wires writes/notifies and maps commands to triggers.
  *
  * Stock dial↔speaker: open ATT only — no SMP / LL_ENC. Need speaker-like ADV +
- * GATT handles (GAP 1–5, FDC2 6–B), then CCCD @9 → 0x8405 → 0x8400.
+ * discoverable 16-bit FDC2, then CCCD → 0x8405 → 0x8400.
  */
 class Z407Dial : public Component {
  public:

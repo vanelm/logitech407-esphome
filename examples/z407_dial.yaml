@@ -83,9 +83,8 @@ esp32_ble_server:
   # Company ID 0x01DA (Logitech) LE + payload seen on the real speaker
   manufacturer_data: [0xDA, 0x01, 0x16, 0x03, 0x00, 0x00, 0x00, 0x00]
   services:
-    # FDC2 MUST be listed before 0x180A. z407_dial CMake-patches ble_server so
-    # non-DIS services are created first; Bluedroid wraps put GAP at 1-5 and
-    # APP at 6 → response 0x0008 / command 0x000B.
+    # Dial discovers FDC2 by UUID. Absolute handles may shift if ESPHome
+    # creates DIS first; wraps keep FDC2 16-bit with a tight end handle.
     - uuid: 0xFDC2
       advertise: true
       characteristics:

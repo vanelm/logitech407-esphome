@@ -104,7 +104,7 @@ void Z407Dial::setup() {
   }
 
   esp32_ble_server::global_ble_server->on_connect([this](uint16_t conn_id) {
-    ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — waiting for CCCD@9 then WRITE 84 05",
+    ESP_LOGI(TAG, "Dial CONNECTED (conn_id=%u) — waiting for CCCD then WRITE 84 05",
              static_cast<unsigned>(conn_id));
     this->saw_command_write_ = false;
     this->set_state_(DialState::CONNECTED);
@@ -140,16 +140,11 @@ void Z407Dial::setup() {
     ESP_LOGD(TAG, "Waiting for dial — ADV phase=%u held=%s",
              static_cast<unsigned>(this->adv_phase_), YESNO(this->advertising_held_));
   });
-  // Wrong handle layout never recovers without a rebuild — surface once while silent.
   this->set_interval("z407_conn_wait", 5000, [this]() {
     if (this->state_ != DialState::CONNECTED || this->saw_command_write_)
       return;
-    if (this->response_handle_ != 0x0008 || this->command_handle_ != 0x000B) {
-      ESP_LOGE(TAG,
-               "Connected but silent — HANDLE LAYOUT WRONG resp=0x%04X cmd=0x%04X "
-               "(want 0x0008/0x000B). Rebuild so Bluedroid GAP patches apply.",
-               this->response_handle_, this->command_handle_);
-    }
+    ESP_LOGW(TAG, "Connected but silent — waiting for CCCD + 0x8405 (resp=0x%04X cmd=0x%04X)",
+             this->response_handle_, this->command_handle_);
   });
 
   ESP_LOGI(TAG, "Setup complete — open ATT; wait for dial CCCD + 0x8405");
@@ -166,7 +161,7 @@ void Z407Dial::strip_device_information_service_() {
   if (server->get_service(dis_uuid) == nullptr) {
     this->dis_stripped_ = true;
     this->cancel_interval("z407_strip_dis");
-    ESP_LOGI(TAG, "GATT 0x180A already absent (table matches real speaker: 0x1800+0xFDC2)");
+    ESP_LOGI(TAG, "GATT 0x180A already absent");
     z407_fix_fdc2_gatt_db();
     return;
   }
@@ -176,7 +171,7 @@ void Z407Dial::strip_device_information_service_() {
   this->cancel_interval("z407_strip_dis");
   ESP_LOGI(TAG, "Removed GATT 0x180A — dial should only see GAP + FDC2");
   // ESPHome registers 0xFDC2 via from_uint32 → 128-bit / e_hdl=0xFFFF on the wire.
-  // Stock returns 16-bit FDC2 with end=0x000B; clamp DB before the dial discovers.
+  // Clamp the FDC2 end handle before the dial discovers.
   z407_fix_fdc2_gatt_db();
 #ifdef USE_Z407_SPOOF_BT_MAC
   // remove_service can poke ESPHome into PUBLIC refresh — re-enter RANDOM path.
@@ -211,13 +206,6 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
                w.len, format_hex_(std::span<const uint8_t>(w.value, w.len)).c_str());
       if (this->response_cccd_handle_ && w.handle == this->response_cccd_handle_) {
         ESP_LOGI(TAG, "Dial subscribed (CCCD @0x%04X)", this->response_cccd_handle_);
-      } else if (w.handle == 0x0008 || w.handle == 0x000B || w.handle == 0x0009) {
-        if (this->command_handle_ != 0x000B || this->response_handle_ != 0x0008) {
-          ESP_LOGW(TAG,
-                   "WRITE to stock handle 0x%04X but our cmd/resp are 0x%04X/0x%04X — "
-                   "handle layout mismatch",
-                   w.handle, this->command_handle_, this->response_handle_);
-        }
       }
       break;
     }
@@ -234,10 +222,10 @@ void Z407Dial::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
         auto got = esp32_ble::ESPBTUUID::from_uuid(a.char_uuid);
         if (got == esp32_ble::ESPBTUUID::from_raw(RESPONSE_UUID)) {
           this->response_handle_ = a.attr_handle;
-          ESP_LOGI(TAG, "Response handle 0x%04X (want 0x0008)", this->response_handle_);
+          ESP_LOGI(TAG, "Response handle 0x%04X", this->response_handle_);
         } else if (got == esp32_ble::ESPBTUUID::from_raw(COMMAND_UUID)) {
           this->command_handle_ = a.attr_handle;
-          ESP_LOGI(TAG, "Command handle 0x%04X (want 0x000B)", this->command_handle_);
+          ESP_LOGI(TAG, "Command handle 0x%04X", this->command_handle_);
         } else {
           ESP_LOGD(TAG, "GATTS ADD_CHAR attr=0x%04X", a.attr_handle);
         }
@@ -537,13 +525,6 @@ void Z407Dial::dump_config() {
   ESP_LOGCONFIG(TAG, "  Response UUID: %s", RESPONSE_UUID);
   ESP_LOGCONFIG(TAG, "  Handles: response=0x%04X cccd=0x%04X command=0x%04X",
                 this->response_handle_, this->response_cccd_handle_, this->command_handle_);
-  if (this->response_handle_ != 0x0008 || this->command_handle_ != 0x000B) {
-    ESP_LOGE(TAG,
-             "  HANDLE LAYOUT WRONG (want resp=0x0008 cmd=0x000B) — Bluedroid wraps missing/"
-             "GAP grew; dial may write into the void");
-  } else {
-    ESP_LOGCONFIG(TAG, "  Handle layout: matches real speaker");
-  }
   ESP_LOGCONFIG(TAG, "  Security: open ATT (no bonding / no encryption)");
   ESP_LOGCONFIG(TAG, "  DIS 0x180A stripped: %s", YESNO(this->dis_stripped_));
   ESP_LOGCONFIG(TAG, "  Advertising hold: %s phase=%u", YESNO(this->advertising_held_),

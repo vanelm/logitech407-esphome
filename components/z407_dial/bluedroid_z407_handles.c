@@ -1,5 +1,8 @@
-// Linker wraps so the dial's hardcoded ATT handles match a real Z407 speaker:
-//   GAP 0x1800 at 0x0001-0x0005, FDC2 at 0x0006-0x000B (resp=0x0008, cmd=0x000B).
+// Linker wraps for the Z407 dial GATT server.
+// The dial discovers FDC2 by UUID; handles may sit above a DIS hole after
+// ESPHome creates 0x180A first. Wraps still force FDC2 to 16-bit with a tight
+// end handle (YAML 0xFDC2 otherwise becomes 128-bit / e_hdl=0xFFFF and the
+// dial stalls). GAP stays Name+PPCP; 0x1801 is omitted.
 // Also force response char props to 0x92 (READ|NOTIFY|EXT) like the real unit.
 //
 // Compiled with USE_Z407_DIAL_BLUEDROID_HANDLES + Bluedroid private includes
@@ -27,6 +30,8 @@ UINT16 __real_GATTS_AddCharacteristic(UINT16 service_handle, tBT_UUID *p_char_uu
                                       tGATTS_ATTR_CONTROL *control);
 
 static bool z407_gap5_;
+static UINT16 z407_fdc2_s_hdl_;
+static UINT16 z407_fdc2_e_hdl_;
 
 // Real Z407 has no Generic Attribute service (0x1801).
 void __wrap_gatt_profile_db_init(void) {
@@ -57,24 +62,30 @@ static bool z407_uuid_is_fdc2_(const tBT_UUID *u) {
 // Clamp FDC2 end handle after attrs are populated (CreateService alone still
 // left e_hdl=0xFFFF on ESP-IDF 5.5 / control-pairing-003).
 void z407_fix_fdc2_gatt_db(void) {
+  if (z407_fdc2_s_hdl_ == 0 || z407_fdc2_e_hdl_ == 0)
+    return;
   for (int i = 0; i < GATT_MAX_SR_PROFILES; i++) {
     tGATT_SR_REG *r = &gatt_cb.sr_reg[i];
-    if (!r->in_use || r->s_hdl != 6)
+    if (!r->in_use || r->s_hdl != z407_fdc2_s_hdl_)
       continue;
-    esp_rom_printf("[z407_handles] fix FDC2 sr_reg[%d] e_hdl %u → 0x000B\n", i,
-                   (unsigned) r->e_hdl);
-    r->e_hdl = 0x000B;
+    if (r->e_hdl != z407_fdc2_e_hdl_) {
+      esp_rom_printf("[z407_handles] fix FDC2 sr_reg[%d] e_hdl %u → 0x%04X\n", i,
+                     (unsigned) r->e_hdl, (unsigned) z407_fdc2_e_hdl_);
+      r->e_hdl = z407_fdc2_e_hdl_;
+    }
     if (r->p_db != NULL)
-      r->p_db->end_handle = 0x000B;
+      r->p_db->end_handle = z407_fdc2_e_hdl_;
   }
   for (int i = 0; i < GATT_MAX_SR_PROFILES; i++) {
     tGATT_HDL_LIST_ELEM *h = &gatt_cb.hdl_list[i];
-    if (!h->in_use || h->asgn_range.s_handle != 6)
+    if (!h->in_use || h->asgn_range.s_handle != z407_fdc2_s_hdl_)
       continue;
-    esp_rom_printf("[z407_handles] fix FDC2 hdl_list[%d] e_handle %u → 0x000B\n", i,
-                   (unsigned) h->asgn_range.e_handle);
-    h->asgn_range.e_handle = 0x000B;
-    h->svc_db.end_handle = 0x000B;
+    if (h->asgn_range.e_handle != z407_fdc2_e_hdl_) {
+      esp_rom_printf("[z407_handles] fix FDC2 hdl_list[%d] e_handle %u → 0x%04X\n", i,
+                     (unsigned) h->asgn_range.e_handle, (unsigned) z407_fdc2_e_hdl_);
+    }
+    h->asgn_range.e_handle = z407_fdc2_e_hdl_;
+    h->svc_db.end_handle = z407_fdc2_e_hdl_;
   }
 }
 
@@ -96,7 +107,15 @@ UINT16 __wrap_GATTS_CreateService(tGATT_IF gatt_if, tBT_UUID *p_svc_uuid, UINT16
     p_svc_uuid->uu.uuid16 = 0xFDC2;
     num_handles = 6;
   }
-  return __real_GATTS_CreateService(gatt_if, p_svc_uuid, svc_inst, num_handles, is_pri);
+  UINT16 s_hdl = __real_GATTS_CreateService(gatt_if, p_svc_uuid, svc_inst, num_handles, is_pri);
+  if (s_hdl != 0 && p_svc_uuid != NULL && p_svc_uuid->len == LEN_UUID_16 &&
+      p_svc_uuid->uu.uuid16 == 0xFDC2) {
+    z407_fdc2_s_hdl_ = s_hdl;
+    z407_fdc2_e_hdl_ = (UINT16) (s_hdl + 5);
+    esp_rom_printf("[z407_handles] FDC2 handles 0x%04X-0x%04X\n", (unsigned) z407_fdc2_s_hdl_,
+                   (unsigned) z407_fdc2_e_hdl_);
+  }
+  return s_hdl;
 }
 
 void __wrap_gap_attr_db_init(void) {
